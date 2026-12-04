@@ -20,7 +20,7 @@ use core::{
 
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex},
-    watch::{DynReceiver, Watch},
+    signal::Signal,
 };
 
 /// What one crash is described with: a panic's place and message, cut to fit.
@@ -91,8 +91,7 @@ struct Record {
 }
 
 static RECORD: Mutex<CriticalSectionRawMutex, RefCell<Option<Record>>> = Mutex::new(RefCell::new(None));
-/// One receiver: the task that publishes them.
-static CRASHES: Watch<CriticalSectionRawMutex, Option<Crashes>, 1> = Watch::new();
+static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Take the board's record at boot, once, before anything reads it, and add
 /// this boot's crash: `panic` is what the BSP kept of one, `reset` esp-hal's
@@ -101,8 +100,8 @@ pub fn boot(memory: &'static mut Memory, reset: Option<impl fmt::Debug>, panic: 
     let (head, texts) = memory.split_at_mut(HEAD);
     let restart = record(head, texts, reset, panic);
     let record = Record { head, texts, restart };
-    CRASHES.sender().send(record.shown());
     RECORD.lock(|r| r.replace(Some(record)));
+    CHANGED.signal(());
     log();
 }
 
@@ -235,13 +234,13 @@ pub fn restart() -> Restart {
 /// The crashes not acknowledged yet, `None` if there are none.
 #[must_use]
 pub fn crashes() -> Option<Crashes> {
-    CRASHES.try_get().flatten()
+    with_record(|r| r.shown()).flatten()
 }
 
-/// [`crashes`], awaited: for the one task that publishes them.
-#[must_use]
-pub fn changes() -> Option<DynReceiver<'static, Option<Crashes>>> {
-    CRASHES.dyn_receiver()
+/// Until [`crashes`] may differ from what it was at the last call. One task
+/// waits at a time: the one that publishes them.
+pub async fn changed() {
+    CHANGED.wait().await;
 }
 
 /// Log the crashes not acknowledged yet, at error. Called at boot;
@@ -258,9 +257,9 @@ pub fn log() {
 /// Someone has seen the crashes: stop showing them. Those the backend
 /// has not taken stay recorded for it, until it has or the board crashes again.
 pub fn acknowledge() {
-    with_record(|r| r.update(|kept| kept.acknowledged = true));
     if crashes().is_some() {
-        CRASHES.sender().send(None);
+        with_record(|r| r.update(|kept| kept.acknowledged = true));
+        CHANGED.signal(());
         log::warn!("crashes acknowledged");
     }
 }
@@ -278,6 +277,12 @@ pub fn reported(number: u32) {
 
 #[cfg(test)]
 mod tests {
+    use core::{
+        future::Future as _,
+        pin::pin,
+        task::{Context, Waker},
+    };
+
     use super::*;
 
     #[derive(Debug, Clone, Copy)]
@@ -409,13 +414,23 @@ mod tests {
     }
 
     /// The only test on the program's one record.
+    fn changed_now() -> bool {
+        let mut cx = Context::from_waker(Waker::noop());
+        pin!(changed()).poll(&mut cx).is_ready()
+    }
+
     #[test]
     fn it_is_shown_until_acknowledged_and_unreported_until_taken() {
         assert_eq!((crashes(), restart()), (None, Restart::PowerUp), "before the boot step");
         boot(Box::leak(Box::new(EMPTY)), Some(SysRtcWdt), Some("src/a.rs:1:2: boom"));
         assert_eq!((crashes().unwrap().last, restart()), ("src/a.rs:1:2: boom", Restart::Watchdog));
+        assert!(changed_now());
+        assert!(!changed_now(), "told once");
         acknowledge();
+        assert!(changed_now());
         assert_eq!(crashes(), None);
+        acknowledge();
+        assert!(!changed_now(), "nothing was left to acknowledge");
         assert_eq!(unreported().collect::<Vec<_>>(), [(1, "src/a.rs:1:2: boom")]);
         reported(1);
         assert_eq!(unreported().count(), 0);
