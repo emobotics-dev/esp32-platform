@@ -1,0 +1,4 @@
+# clippy::unwrap_used and expect_used are on, so an invariant is documented
+# where it is relied on. Tests may use them.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_AUTO_INSTALL: "0"
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  host:
+    name: Format, lint and test (host)
+    runs-on: [rust, esp32]
+    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  targets:
+    name: Lint (${{ matrix.target }})
+    runs-on: [rust, esp32]
+    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    strategy:
+      matrix:
+        target: [xtensa-esp32s3-none-elf, riscv32imafc-unknown-none-elf]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings

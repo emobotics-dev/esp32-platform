@@ -1,0 +1,19 @@
+[package]
+name = "esp32-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "What every ESP32 application needs beside its board (no_std): the crashes a board survived"
+
+[dependencies]
+embassy-sync = "0.8"
+heapless = "0.9"
+log = "0.4"
+
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+
+[lints.rust]
+warnings = "deny"

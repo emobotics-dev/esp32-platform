@@ -1,0 +1,18 @@
+# verdict<TAB>console line; the first reset and panic lines are from the CoreS3 rig, 2026-12-04
+crash	[00000.525 WARN ] [bc] previous panic @ oxicharge-cores3/src/ui/console.rs:160:20: APPARATUS: plain crash (reason 0x4fc045fa)
+crash	[PANIC] panicked at oxicharge-cores3/src/ui/console.rs:161:47:
+crash	[00000.525 INFO ] boot ok; reset reason = Some(SysRtcWdt)
+crash	[00000.525 INFO ] boot ok; reset reason = Some(SysBrownOut)
+crash	[00000.525 INFO ] boot ok; reset reason = Some(CpuLockup)
+crash	[prev-panic] @ src/board.rs (reason 0x4fc045fa)
+crash	[00012.420 ERROR] [CRASH] 2 since power-on, not acknowledged (console `a`); first: console.rs:160:20: APPARATUS: plain crash (reason 0x4fc045fa)
+crash	[00012.420 ERROR] [CRASH] last: reset by SysRtcWdt
+fine	[00000.697 INFO ] boot ok; reset reason = Some(ChipPowerOn)
+fine	[00000.528 INFO ] boot ok; reset reason = Some(CoreUsbUart)
+fine	[00000.528 INFO ] boot ok; reset reason = Some(CoreSw)
+fine	[00000.528 INFO ] boot ok; reset reason = None
+fine	[00006.883 WARN ] TLS handshake failed: BadSignature
+fine	[00006.891 INFO ] ui[Meta] ERR: TLS handshake failed
+fine	[00001.568 INFO ] PMIC: last power-off by ["power key held"], on by ["VBUS inserted"]
+fine	[CONSOLE-SHED 75936B]
+fine	[00012.421 INFO ] crashes acknowledged
