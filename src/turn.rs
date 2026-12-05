@@ -251,18 +251,14 @@ mod tests {
 
     /// Three threads, one lane each, asking for a turn at the same instant
     /// every round, and some giving up while they wait: never two holders at
-    /// once, and no lane left waiting for a turn nobody will hand it. The
-    /// barrier makes every round the last: a stranded lane is woken by no
-    /// later turn, and the round never ends.
+    /// once, and no lane left waiting for a turn nobody will hand it. Starting
+    /// every round together makes each the last: a stranded lane is woken by
+    /// no later turn, and the round never ends.
     #[test]
-    #[cfg_attr(miri, ignore)]
     fn threads_contending_never_share_or_strand_a_turn() {
         extern crate std;
         use std::{
-            sync::{
-                Arc, Barrier,
-                atomic::{AtomicUsize, Ordering},
-            },
+            sync::{Arc, atomic::AtomicUsize},
             task::Wake,
             thread,
             time::{Duration, Instant},
@@ -275,23 +271,27 @@ mod tests {
             }
         }
 
-        const ROUNDS: usize = 20_000;
-        static HOLDERS: AtomicUsize = AtomicUsize::new(0);
-        let turns: &'static Turns<3> = std::boxed::Box::leak(std::boxed::Box::new(Turns::new()));
+        const LANES: usize = 3;
+        const ROUNDS: usize = if cfg!(miri) { 300 } else { 20_000 };
+        let turns = Turns::<LANES>::new();
+        let (holders, arrived) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let deadline = Instant::now() + Duration::from_secs(20);
-        let start = Arc::new(Barrier::new(3));
-        let (done, finished) = std::sync::mpsc::channel();
-        let threads: std::vec::Vec<_> = turns
-            .lanes()
-            .unwrap()
-            .into_iter()
-            .map(|lane| {
-                let (start, done) = (Arc::clone(&start), done.clone());
-                thread::spawn(move || {
+        // A stranded lane never arrives at the next round: every thread fails at the deadline.
+        let start_round = |round: usize| {
+            arrived.fetch_add(1, SeqCst);
+            while arrived.load(SeqCst) < (round + 1) * LANES {
+                assert!(Instant::now() < deadline, "a lane was never handed its turn: the round never ended");
+                thread::yield_now();
+            }
+        };
+        thread::scope(|threads| {
+            for lane in turns.lanes().unwrap() {
+                let (start_round, holders) = (&start_round, &holders);
+                threads.spawn(move || {
                     let waker = Arc::new(Unpark(thread::current())).into();
                     let mut cx = Context::from_waker(&waker);
                     for round in 0..ROUNDS {
-                        start.wait();
+                        start_round(round);
                         let mut waiting = pin!(lane.turn());
                         let held = loop {
                             if let Poll::Ready(held) = waiting.as_mut().poll(&mut cx) {
@@ -306,24 +306,15 @@ mod tests {
                             thread::park_timeout(left.expect("a waiting lane was never handed the turn"));
                         };
                         if let Some(held) = held {
-                            assert_eq!(HOLDERS.fetch_add(1, Ordering::SeqCst), 0, "two holders at once");
+                            assert_eq!(holders.fetch_add(1, SeqCst), 0, "two holders at once");
                             core::hint::spin_loop();
-                            HOLDERS.fetch_sub(1, Ordering::SeqCst);
+                            holders.fetch_sub(1, SeqCst);
                             drop(held);
                         }
                     }
-                    done.send(()).unwrap();
-                })
-            })
-            .collect();
-        // A stranded lane holds every other thread at the barrier: no thread ends.
-        for _ in 0..3 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            finished.recv_timeout(left).expect("a lane was never handed its turn: the round never ended");
-        }
-        for t in threads {
-            t.join().unwrap();
-        }
+                });
+            }
+        });
     }
 
     /// The last turn to end frees the resource for the next to ask.
