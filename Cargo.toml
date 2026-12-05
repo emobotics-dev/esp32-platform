@@ -8,6 +8,8 @@ publish = false
 description = "What every ESP32 application needs beside its board (no_std): the crashes a board survived"
 
 [dependencies]
+# `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
+atomic-waker = { version = "1.1.2", default-features = false }
 embassy-sync = "0.8"
 heapless = "0.9"
 log = "0.4"

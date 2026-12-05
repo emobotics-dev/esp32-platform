@@ -38,3 +38,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings
+
+  miri:
+    name: Miri (turn's atomics, 32 thread schedules)
+    runs-on: [rust, esp32]
+    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    steps:
+      - uses: actions/checkout@v4
+      # `turn` is lock-free; this is what checks its atomics for data races and
+      # undefined behaviour, over the schedules a host test run never meets.
+      # `turn` only: the crash tests leak on purpose, to lend `'static` memory.
+      - run: cargo +nightly miri test --locked turn
+        env:
+          MIRIFLAGS: -Zmiri-many-seeds=0..32

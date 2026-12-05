@@ -6,9 +6,11 @@
 //! does not depend on this.
 //!
 //! - [`crash`]: the crashes a board survived, kept until someone has seen them.
+//! - [`turn`]: turns at one resource, first come first served, for a fixed set of users.
 
 #![cfg_attr(not(test), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 
 pub mod crash;
+pub mod turn;
