@@ -6,7 +6,8 @@
 //! a crypto worker back for each of its operations while the task it had woken
 //! still waited, and an ISO 15118 charge-loop record waited out the whole
 //! handshake, past the vehicle's timeout. Here a turn that ends goes to the
-//! next waiting lane after it, so a lane waits for at most `N - 1` turns.
+//! next waiting lane after it, so a lane waits for at most `N - 1` turns, or
+//! about `N` when requests race the hand-over.
 //!
 //! [`Turns::lanes`] hands out exactly `N` [`Lane`]s, once. A lane asks for one
 //! turn at a time; asking again before that turn has ended is a bug in its
@@ -315,6 +316,26 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// A request dropped before it was ever polled took no place.
+    #[test]
+    fn a_request_never_polled_takes_no_place() {
+        let turns = Turns::<2>::new();
+        let [a, b] = turns.lanes().unwrap();
+        drop(a.turn());
+        assert!(poll(pin!(b.turn())).is_ready());
+        assert!(poll(pin!(a.turn())).is_ready(), "a asks afresh");
+    }
+
+    #[test]
+    fn a_single_lane_takes_turn_after_turn() {
+        let turns = Turns::<1>::new();
+        let [a] = turns.lanes().unwrap();
+        for _ in 0..3 {
+            let Poll::Ready(held) = poll(pin!(a.turn())) else { panic!("nobody else to wait for") };
+            drop(held);
+        }
     }
 
     /// The last turn to end frees the resource for the next to ask.
