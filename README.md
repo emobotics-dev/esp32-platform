@@ -12,6 +12,7 @@ depend on this crate, so either can change without the other.
 | Module | What |
 |---|---|
 | `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
+| `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 
 Planned, from the code `m5stack-core`, `korvo1-bsp` and `oxicharge` each carry:
 the panic handler, hang detection, the console, heap and PSRAM set-up, stack and
