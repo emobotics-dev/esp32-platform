@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "esp32-hil"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Hardware-in-the-loop harness for ESP32 boards (host, Linux): claim a board, drive a run, keep its evidence, judge it"
+
+[[bin]]
+name = "esp32-hil"
+path = "src/main.rs"
+
+[lints.rust]
+# Allowed at two sites, each a syscall std lacks: a tty's modem lines and flock.
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+
+[dependencies]
+# The crash markers a firmware prints, defined once.
+esp32-platform = { path = ".." }
+# A command line and a config file a person writes are commodities, not hand-rolled.
+clap = { version = "4.6.5", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.4"
+# TIOCMGET/TIOCMSET on the port already held, and flock, which a killed run releases.
+libc = "0.2.180"
+# termios, to make a port raw in the call that follows its open.
+nix = { version = "0.32.0", default-features = false, features = ["term"] }
+# A USB device coming back after a reset, as an event: the raw fd, no async stream.
+inotify = { version = "0.11.4", default-features = false }
+
+[dev-dependencies]
+# `poll`, to read back what a test's pseudo-terminal echoes without blocking.
+nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }

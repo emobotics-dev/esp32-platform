@@ -7,6 +7,9 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "What every ESP32 application needs beside its board (no_std): the crashes a board survived"
 
+[workspace]
+members = ["hil"]
+
 [dependencies]
 # `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
 atomic-waker = { version = "1.1.2", default-features = false }
