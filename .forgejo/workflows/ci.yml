@@ -51,3 +51,7 @@ jobs:
       - run: cargo +nightly miri test --locked turn
         env:
           MIRIFLAGS: -Zmiri-many-seeds=0..32
+      # Isolation off: a `flash` test opens a file it wrote, which Miri refuses.
+      - run: cargo +nightly miri test --locked -p esp32-hil
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
