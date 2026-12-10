@@ -1375,8 +1375,20 @@ mod tests {
 pub(crate) mod ontarget {
     use std::time::Duration;
 
-    use super::{Board, Capture, IDENTITY_BUDGET, no_holes, read_identity, reset_attached};
-    use crate::{flash::FlashConfig, listen::Listener, serial::DrainedSource};
+    use super::{
+        Board, Capture, IDENTITY_BUDGET, Lands, RETURN_BUDGET, Reset, barrier, no_holes, park, read_identity,
+        reset_attached,
+    };
+    use crate::{
+        flash::FlashConfig,
+        listen::Listener,
+        serial::{self, DrainedSource},
+    };
+
+    /// What an ESP32-S3's ROM downloader prints once it is listening.
+    const ROM_WAITING: &str = "waiting for download";
+    /// How long a parked board is watched for the identity it must not print.
+    const PARKED_FOR: Duration = Duration::from_secs(4);
 
     /// A required environment variable, or a failure that says how to run this
     /// tier. A panic rather than a silent skip: a hardware test that quietly
@@ -1523,5 +1535,47 @@ pub(crate) mod ontarget {
             let _ = read_identity(&mut l, banner().as_deref(), Duration::from_secs(5));
         }
         assert_eq!(chatty, 0, "{chatty} of {n} resets could not be isolated — a wait may match the PREVIOUS boot");
+    }
+    /// Park or release with the capture attached: a probe leaves the port alone,
+    /// espflash needs it, so the listener lets go for that route only.
+    fn land(board: &Board, l: &mut Listener<DrainedSource>, lands: Lands) -> Result<(), String> {
+        let _ = barrier(l);
+        if matches!(board.reset, Reset::ProbeRs { .. }) {
+            return park(board, lands);
+        }
+        l.across_reset(|| {
+            park(board, lands)?;
+            serial::open_when_back(&board.port, board.baud, RETURN_BUDGET)
+        })
+    }
+
+    /// A parked board runs its ROM downloader until it is released.
+    ///
+    /// The release is the observer for the park: only a board whose firmware was
+    /// kept from starting can be silent and then identify itself on demand.
+    #[test]
+    #[ignore = "needs the rig: a board printing an identity, ESP32_HIL_BOARD=<MAC>"]
+    fn a_parked_board_stays_in_its_rom_until_released() {
+        let (board, banner) = (board(), banner());
+        let port = DrainedSource::open(&board.port, board.baud).expect("open the board");
+        let mut l = Listener::new(port);
+
+        // Heard first, or the silence below could be a dead line.
+        let _ = reset_attached(&board, &mut l).expect("reset");
+        let alive = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port");
+        assert!(matches!(alive, Capture::Identified(_)), "the board does not identify itself: {alive:?}");
+
+        land(&board, &mut l, Lands::RomLoader).expect("park");
+        let parked = read_identity(&mut l, banner.as_deref(), PARKED_FOR).expect("the port, parked");
+        assert!(!matches!(parked, Capture::Identified(_)), "a parked board started its firmware: {parked:?}");
+        // Over a probe the port stays open, so the ROM's own line is on record.
+        if matches!(board.reset, Reset::ProbeRs { .. }) {
+            let said = String::from_utf8_lossy(l.bytes()).into_owned();
+            assert!(said.contains(ROM_WAITING), "the ROM downloader did not announce itself: {said:?}");
+        }
+
+        land(&board, &mut l, Lands::Firmware).expect("release");
+        let released = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port, released");
+        assert!(matches!(released, Capture::Identified(_)), "a released board did not identify itself: {released:?}");
     }
 }
