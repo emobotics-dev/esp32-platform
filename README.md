@@ -35,10 +35,29 @@ cargo run --release -p esp32-hil -- --board s3 --ensure-image <ELF> --capture 20
 cargo run --release -p esp32-hil -- --help
 ```
 
+## The firmware
+
+`firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
+ESP32-S31), naming no board. It prints its identity at boot and a tick every
+second, and takes three console bytes: `v` for the identity again, `p` to
+panic, `R` to reset itself. The `alt` feature builds a second image of the same
+chip, for a write that must replace the first. CI builds all of them.
+
+```sh
+cd firmware && cargo build --release --features esp32s3 --target xtensa-esp32s3-none-elf
+```
+
 ## Tests
 
 `cargo test --workspace` on the host, for everything that needs no chip or
-board. The harness's tests that need a board are ignored and name the rig they need.
+board. The harness's tests that need a board are ignored and name the rig they
+need. They run against `firmware/`:
+
+```sh
+ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> \
+  ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
+  cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
+```
 
 ## License
 
