@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# The boards of one bench, for `esp32-hil`. Copy to `hil.toml` (gitignored) and edit:
+#
+#     cp hil.toml.example hil.toml
+#     cargo run --release -p esp32-hil -- --board s3 --read-identity
+#
+# Looked for as $ESP32_HIL_CONFIG, then `hil.toml` here or in any parent directory, then
+# ~/.config/esp32-hil/hil.toml. An unknown key is an error, never skipped.
+#
+# EVERY COMMAND RESETS THE BOARD IT NAMES: the identity goes out in the first moment of a
+# boot. The addresses below are placeholders that match no device. Fill in your own from
+#     ls -l /dev/serial/by-id/
+# Never a ttyUSB or ttyACM number: those renumber on replug.
+
+# The rig `--board` means when `--rig` is not given.
+default_rig = "bench"
+
+# ── A chip's own USB-Serial-JTAG, named by its MAC ───────────────────────────
+# The by-id path and the debug probe are derived from the MAC. Resets and writes go over
+# JTAG with probe-rs, so the capture never lets go of the port. Defaults: chip esp32s3.
+[rigs.bench.s3]
+mac = "00:00:00:00:00:00"
+# A line the application prints. With it, "never reached the application" and "this image
+# names no identity" are told apart.
+# banner = "my-app"
+
+# ── A CP2102N bridge, named by its USB serial ────────────────────────────────
+# The bridge does not reset with the chip, so the harness pulses EN on the port it holds
+# and the capture spans the boot. Defaults: 115200 baud, chip esp32s31.
+# [rigs.bench.s31]
+# serial = "EDITME00000000000000000000000000"
+
+# ── Any other bridge, by its by-id path ──────────────────────────────────────
+# `id` is the lock's key and must be stable. Defaults: 1000000 baud, chip esp32s3, so a
+# board that differs states both.
+# [rigs.bench.esp32]
+# port = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_EDITME-if00"
+# id   = "esp32-EDITME"
+# baud = 1000000
+# chip = "esp32"
+
+# ── Optional, for any board ──────────────────────────────────────────────────
+# reset = "probe-rs"       # over JTAG; needs `chip`, and `probe` unless `mac` is given
+#         "serial-lines"   # pulse EN from the harness, on the port it holds
+#         "espflash"       # the same pulse from a subprocess, which must be given the port
+#         "openocd"        # esp32s3 only
+# flash = "probe-rs" | "espflash" | "openocd"
+# On a board with `mac`, espflash and openocd are refused unless the run passes --recover.
+#
+# probe = "303a:1001:00:00:00:00:00:00"   # VID:PID:serial, for reset = "probe-rs"
+# flash_freq = "80mhz"     # the default; espflash's own is 40mhz
+# flash_size = "16mb"
+# flash_baud = 921600      # the rate an image is written at; `baud` is the console's
+# partition_table = "partitions.csv"
+
+# A second rig names the same boards against other hardware; `--rig lab2` selects it.
+# [rigs.lab2.s3]
+# mac = "00:00:00:00:00:01"

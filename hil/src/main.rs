@@ -25,8 +25,8 @@
 //! Resetting a board with **no** probe is the one job not delegated: every
 //! external tool for it needs the port to itself, and letting go across a reset
 //! means re-opening into a boot already under way. See
-//! [`esp32_hil::board::Reset::SerialLines`] — the default for every board this
-//! crate knows except a CoreS3, which resets through JTAG instead.
+//! [`esp32_hil::board::Reset::SerialLines`] — the default for every board
+//! behind a bridge; one addressed by MAC resets through JTAG instead.
 
 use std::{fs, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -81,11 +81,11 @@ struct AddressArgs {
     #[arg(long, value_name = "PATH", conflicts_with_all = ["mac", "serial", "port"])]
     config: Option<PathBuf>,
 
-    /// Address a CoreS3 directly by MAC, with no config file
+    /// Address a board's own USB-Serial-JTAG by its MAC, with no config file
     #[arg(long)]
     mac: Option<String>,
 
-    /// Address a Korvo-1 directly by its CP2102N adapter serial, with no
+    /// Address a board behind a CP2102N by the bridge's USB serial, with no
     /// config file
     #[arg(long)]
     serial: Option<String>,
