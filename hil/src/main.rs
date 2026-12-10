@@ -250,7 +250,7 @@ struct Cli {
     flash: FlashArgs,
 
     /// Print the identity the board reports at boot, then exit
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["expect_image", "ensure_image", "await_boot", "capture"])]
     read_identity: bool,
 
     /// Fail unless the board is already running this ELF
@@ -270,7 +270,8 @@ struct Cli {
     capture: Option<u64>,
 
     /// End the capture at this substring; not seeing it fails the run
-    #[arg(long, value_name = "SUB", requires = "capture")]
+    // Stated here too: clap waives `requires` towards an argument in conflict.
+    #[arg(long, value_name = "SUB", requires = "capture", conflicts_with = "read_identity")]
     until: Option<String>,
 
     /// Substring the application prints before its identity line
@@ -669,6 +670,16 @@ mod cli {
     fn until_is_refused_without_a_capture_to_bound() {
         assert!(parse(&["--board", "b", "--read-identity", "--until", "done"]).is_err());
         assert!(parse(&["--board", "b", "--capture", "5", "--until", "done"]).is_ok());
+    }
+
+    /// `--read-identity` exits once it has printed, so an action after it never ran.
+    #[test]
+    fn read_identity_is_refused_alongside_an_action_it_would_skip() {
+        for skipped in
+            [["--capture", "5"], ["--await-boot", "up"], ["--expect-image", "a.elf"], ["--ensure-image", "a.elf"]]
+        {
+            assert!(parse(&[&["--board", "b", "--read-identity"][..], &skipped[..]].concat()).is_err(), "{skipped:?}");
+        }
     }
 
     /// A misspelled flag must stop the run. The hand-written parser did get
