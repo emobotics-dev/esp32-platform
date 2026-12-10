@@ -35,13 +35,12 @@ fn installation() -> Result<PathBuf, String> {
     versions.pop().ok_or_else(|| format!("no OpenOCD under {} — set OPENOCD", root.display()))
 }
 
-/// The arguments selecting the probe whose USB serial is `serial` (a CoreS3's
-/// MAC), then running `commands`.
+/// The arguments selecting the probe at USB `location`, then running `commands`.
 #[must_use]
-pub fn args(serial: &str, commands: &str) -> Vec<String> {
+pub fn args(location: &str, commands: &str) -> Vec<String> {
     vec![
         "-c".into(),
-        format!("adapter serial {serial}"),
+        format!("adapter usb location {location}"),
         "-f".into(),
         format!("board/{CHIP}-builtin.cfg"),
         "-c".into(),
@@ -49,10 +48,33 @@ pub fn args(serial: &str, commands: &str) -> Vec<String> {
     ]
 }
 
+/// What the restart prints for each core once it is done: its name and state.
+const CORE_STATE: &str = "esp32-hil: core";
+
+/// Clear the force-download bit and restart, then report every core's state.
+/// `reset run` can leave the cores halted at the reset vector, so a halted one
+/// is resumed before the report.
+fn restart() -> String {
+    format!(
+        "mww {RTC_CNTL_OPTION1:#x} 0; reset run; \
+         foreach t [target names] {{ if {{[$t curstate] eq \"halted\"}} {{ resume; break }} }}; \
+         foreach t [target names] {{ echo \"{CORE_STATE} $t [$t curstate]\" }}; shutdown"
+    )
+}
+
+/// The cores [`restart`] reported as not running, or an error if it reported none.
+fn not_running(log: &str) -> Result<Vec<&str>, String> {
+    let states: Vec<&str> = log.lines().filter_map(|l| l.strip_prefix(CORE_STATE)).map(str::trim).collect();
+    if states.is_empty() {
+        return Err("OpenOCD reported no core state after the restart".into());
+    }
+    Ok(states.into_iter().filter(|s| !s.ends_with(" running")).collect())
+}
+
 /// Restart the application.
 #[must_use]
 pub fn reset_commands() -> String {
-    format!("init; halt; mww {RTC_CNTL_OPTION1:#x} 0; reset run; shutdown")
+    format!("init; halt; {}", restart())
 }
 
 /// Write each `(file, flash offset)`, verify it, and start the app.
@@ -63,7 +85,7 @@ pub fn write_commands(parts: &[(PathBuf, usize)]) -> String {
     for (file, offset) in parts {
         let _ = write!(c, "program_esp {} {offset:#x} verify; ", file.display());
     }
-    let _ = write!(c, "mww {RTC_CNTL_OPTION1:#x} 0; reset run; shutdown");
+    c.push_str(&restart());
     c
 }
 
@@ -104,19 +126,21 @@ pub fn regions(image: &[u8]) -> Result<Vec<(usize, &[u8])>, String> {
 /// Run `commands`; the combined output, or an error naming the first failures.
 fn run(serial: &str, commands: &str) -> Result<String, String> {
     let dir = installation()?;
+    // By location, not serial: by serial OpenOCD reads the string descriptor of every
+    // Espressif probe on the bus, another session's included.
+    let location = crate::usb::location(Path::new(crate::usb::DEVICES), serial)?;
     let out = Command::new(dir.join("bin/openocd"))
         .env("OPENOCD_SCRIPTS", dir.join("share/openocd/scripts"))
-        .args(args(serial, commands))
+        .args(args(&location, commands))
         .output()
         .map_err(|e| format!("cannot run OpenOCD: {e}"))?;
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // Shown whole: on a board that needs recovering, OpenOCD's own account is the evidence.
+    log.lines().for_each(|l| eprintln!("openocd: {l}"));
     if out.status.success() {
         return Ok(log);
     }
-    Err(format!(
-        "OpenOCD failed on probe {serial}: {}",
-        log.lines().filter(|l| l.starts_with("Error")).take(3).collect::<Vec<_>>().join(" | ")
-    ))
+    Err(format!("OpenOCD failed on probe {serial}: {}", errors(&log)))
 }
 
 /// Restart the board over JTAG.
@@ -124,7 +148,21 @@ fn run(serial: &str, commands: &str) -> Result<String, String> {
 /// # Errors
 /// If OpenOCD cannot be run or reports an error.
 pub fn reset(serial: &str) -> Result<(), String> {
-    run(serial, &reset_commands()).map(|_| ())
+    started(serial, &run(serial, &reset_commands())?)
+}
+
+/// Whether the restart in `log` left the board running, by OpenOCD's own account.
+fn started(serial: &str, log: &str) -> Result<(), String> {
+    match not_running(log)?.as_slice() {
+        [] => Ok(()),
+        cores => Err(format!("OpenOCD restarted probe {serial}, but left it not running: {}", cores.join(", "))),
+    }
+}
+
+/// What OpenOCD called an error. Its exit status does not say: a batch that
+/// ends in `shutdown` exits 0 whatever failed before it.
+fn errors(log: &str) -> String {
+    log.lines().filter(|l| l.starts_with("Error")).collect::<Vec<_>>().join(" | ")
 }
 
 /// Write `elf` to the board over JTAG: the bootloader, partition table and app
@@ -168,7 +206,7 @@ pub fn write(cfg: &FlashConfig, serial: &str, elf: &Path) -> Result<(), String> 
     }
     // OpenOCD exits 0 after `shutdown` even when `program_esp` failed in the batch.
     match result {
-        Ok(log) if verified(&log, parts.len()) => Ok(()),
+        Ok(log) if verified(&log, parts.len()) => started(serial, &log),
         Ok(log) => Err(format!(
             "OpenOCD wrote {} to probe {serial} without verifying it: {}",
             elf.display(),
@@ -188,12 +226,25 @@ fn verified(log: &str, writes: usize) -> bool {
 mod tests {
     use super::*;
 
-    /// The probe is selected by serial before the board config loads: with two
-    /// CoreS3 attached, an unqualified OpenOCD picks one, maybe the wrong one.
+    /// The probe is selected before the board config loads: with two CoreS3
+    /// attached, an unqualified OpenOCD picks one, maybe the wrong one.
     #[test]
     fn the_probe_is_named_before_the_target() {
-        let a = args("24:58:7C:E9:32:48", "init");
-        assert_eq!(a[..4], ["-c", "adapter serial 24:58:7C:E9:32:48", "-f", "board/esp32s3-builtin.cfg"]);
+        let a = args("3-7.1", "init");
+        assert_eq!(a[..4], ["-c", "adapter usb location 3-7.1", "-f", "board/esp32s3-builtin.cfg"]);
+    }
+
+    /// Halted at the reset vector is what a failed `reset run` leaves, with exit 0.
+    #[test]
+    fn a_restart_counts_only_with_every_core_running() {
+        let ran =
+            "esp32-hil: core esp32s3.cpu0 running\nesp32-hil: core esp32s3.cpu1 running\nshutdown command invoked\n";
+        assert_eq!(started("m", ran), Ok(()));
+        let halted = ran.replace("cpu1 running", "cpu1 halted");
+        assert!(started("m", &halted).is_err_and(|e| e.contains("esp32s3.cpu1 halted")), "a halted core is named");
+        assert!(started("m", "shutdown command invoked\n").is_err(), "no report is not a running board");
+        // A second core the firmware has not started yet cannot be examined; the reset still works.
+        assert_eq!(started("m", &format!("Error: [esp32s3.cpu1] Examination failed\n{ran}")), Ok(()));
     }
 
     /// A reset that left the force-download bit set would land the board in
