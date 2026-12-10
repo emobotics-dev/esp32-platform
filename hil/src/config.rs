@@ -232,20 +232,17 @@ impl BoardConfig {
 
     /// The flash settings for this board, over the defaults for its chip.
     ///
-    /// The base is chosen by `chip` when one is given — an ESP32, an ESP32-S3
-    /// and an ESP32-S31 do not take the same `espflash` arguments, and
-    /// defaulting a Fire27 to the S3's settings would make every Fire27 entry
-    /// restate them. Without one, a `serial` board takes the Korvo-1's own
-    /// defaults and everything else (a `mac` board, or a `port` board naming
-    /// no chip) takes the CoreS3's — the same fallback this had before a
-    /// second named board existed, so an existing `hil.toml` with no `chip`
-    /// keeps behaving exactly as it did.
+    /// Without `chip`, a `serial` board is an ESP32-S31 and any other an
+    /// ESP32-S3. A `serial` board is written at its bridge's maximum rate.
     fn to_flash_config(&self) -> Result<FlashConfig, String> {
         let mut c = match self.chip.as_deref() {
             Some(chip) => FlashConfig::for_chip(chip),
             None if self.serial.is_some() => FlashConfig::esp32s31(),
             None => FlashConfig::for_chip("esp32s3"),
         };
+        if self.serial.is_some() {
+            c = c.behind_cp2102n();
+        }
         if let Some(v) = &self.flash_size {
             c.flash_size = Some(v.clone());
         }
@@ -467,6 +464,20 @@ mac = "AA:BB:CC:DD:EE:FF"
         let k1 = c.board(None, "korvo1").expect("defined").to_flash_config().expect("valid");
         assert_eq!(k1.chip, "esp32s31");
         assert_eq!(k1.flash_freq.as_deref(), Some("80mhz"));
+    }
+
+    /// The bridge limits the write rate, not the chip behind it.
+    #[test]
+    fn a_serial_board_is_written_at_its_bridges_maximum_unless_told_otherwise() {
+        let c = Config::parse(
+            "[rigs.r.a]\nserial = \"s\"\n[rigs.r.b]\nserial = \"s\"\nchip = \"esp32\"\n\
+             [rigs.r.c]\nserial = \"s\"\nflash_baud = 460800\n",
+        )
+        .expect("parses");
+        let baud = |n| c.board(Some("r"), n).expect("defined").to_flash_config().expect("valid").baud;
+        assert_eq!(baud("a"), Some(crate::flash::CP2102N_MAX_BAUD));
+        assert_eq!(baud("b"), Some(crate::flash::CP2102N_MAX_BAUD));
+        assert_eq!(baud("c"), Some(460_800));
     }
 
     #[test]

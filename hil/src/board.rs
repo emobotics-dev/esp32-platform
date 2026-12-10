@@ -1437,7 +1437,7 @@ pub(crate) mod ontarget {
             "ESP32_HIL_CHIP is unset and this board is addressed by path, so its chip cannot be \
              inferred — set it (e.g. esp32 for a Fire27, esp32s31 for a bench-wired Korvo-1)"
         );
-        if b.contains(':') { FlashConfig::usb_jtag(&b) } else { FlashConfig::esp32s31() }
+        if b.contains(':') { FlashConfig::usb_jtag(&b) } else { FlashConfig::esp32s31().behind_cp2102n() }
     }
 
     /// The application banner, if the caller named one. Optional on purpose:

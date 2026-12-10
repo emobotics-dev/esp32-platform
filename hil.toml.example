@@ -27,7 +27,8 @@ mac = "00:00:00:00:00:00"
 
 # ── A CP2102N bridge, named by its USB serial ────────────────────────────────
 # The bridge does not reset with the chip, so the harness pulses EN on the port it holds
-# and the capture spans the boot. Defaults: 115200 baud, chip esp32s31.
+# and the capture spans the boot. Defaults: 115200 baud, chip esp32s31, and images
+# written at 3000000 baud, the bridge's maximum.
 # [rigs.bench.s31]
 # serial = "EDITME00000000000000000000000000"
 
@@ -51,7 +52,8 @@ mac = "00:00:00:00:00:00"
 # probe = "303a:1001:00:00:00:00:00:00"   # VID:PID:serial, for reset = "probe-rs"
 # flash_freq = "80mhz"     # the default; espflash's own is 40mhz
 # flash_size = "16mb"
-# flash_baud = 921600      # the rate an image is written at; `baud` is the console's
+# flash_baud = 921600      # the rate an image is written at (the default, except behind
+#                          # a CP2102N); `baud` is the console's
 # partition_table = "partitions.csv"
 
 # A second rig names the same boards against other hardware; `--rig lab2` selects it.

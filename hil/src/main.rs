@@ -123,7 +123,7 @@ impl AddressArgs {
         } else if let Some(mac) = &self.mac {
             (Board::usb_jtag(mac), FlashConfig::usb_jtag(mac), None)
         } else if let Some(serial) = &self.serial {
-            (Board::cp2102n(serial), FlashConfig::esp32s31(), None)
+            (Board::cp2102n(serial), FlashConfig::esp32s31().behind_cp2102n(), None)
         } else if let Some(port) = &self.port {
             // A lock keyed to a tty index would let two runs claim one board
             // under two names, so an explicit port needs an explicit stable id.

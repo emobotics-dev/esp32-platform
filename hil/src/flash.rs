@@ -192,6 +192,9 @@ impl Writer {
 /// every iteration of a debug cycle.
 pub const DEFAULT_WRITE_BAUD: u32 = 921_600;
 
+/// The fastest rate a CP2102N carries, from its datasheet.
+pub const CP2102N_MAX_BAUD: u32 = 3_000_000;
+
 impl FlashConfig {
     /// An ESP32-S3 whose USB-Serial-JTAG serial is `mac`, written over that
     /// probe with probe-rs.
@@ -236,6 +239,12 @@ impl FlashConfig {
     #[must_use]
     pub fn esp32s31() -> Self {
         Self { chip: "esp32s31".into(), ..Self::esp32s3() }
+    }
+
+    /// Written through a CP2102N, at the fastest rate the bridge carries.
+    #[must_use]
+    pub fn behind_cp2102n(self) -> Self {
+        Self { baud: Some(CP2102N_MAX_BAUD), ..self }
     }
 
     /// Defaults for a named `espflash` chip, falling back to the ESP32-S3's for
