@@ -33,8 +33,8 @@ mac = "00:00:00:00:00:00"
 # serial = "EDITME00000000000000000000000000"
 
 # ── Any other bridge, by its by-id path ──────────────────────────────────────
-# `id` is the lock's key and must be stable. Defaults: 1000000 baud, chip esp32s3, so a
-# board that differs states both.
+# `id` is the lock's key and must be stable, and `chip` must be named: a path tells
+# neither. Default: 1000000 baud.
 # [rigs.bench.esp32]
 # port = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_EDITME-if00"
 # id   = "esp32-EDITME"
@@ -47,7 +47,8 @@ mac = "00:00:00:00:00:00"
 #         "espflash"       # the same pulse from a subprocess, which must be given the port
 #         "openocd"        # esp32s3 only
 # flash = "probe-rs" | "espflash" | "openocd"
-# On a board with `mac`, espflash and openocd are refused unless the run passes --recover.
+# espflash and openocd are for recovering a bricked board (--recover) on any board with
+# `mac` and on every esp32s3, however it is addressed: an esp32s3 carries its own probe.
 #
 # probe = "303a:1001:00:00:00:00:00:00"   # VID:PID:serial, for reset = "probe-rs"
 # flash_freq = "80mhz"     # the default; espflash's own is 40mhz

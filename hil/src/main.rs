@@ -33,7 +33,7 @@ use std::{fs, path::PathBuf, process::ExitCode, time::Duration};
 use clap::{ArgGroup, Args, Parser};
 use esp32_hil::{
     board::{self, Board, Capture},
-    config::{Config, Purpose},
+    config::{Config, Purpose, admit},
     flash::{self, Ensured, FlashConfig},
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
@@ -131,6 +131,7 @@ impl AddressArgs {
             // fact for a reader rather than trusting the attribute
             // alone.
             let id = self.id.clone().ok_or_else(|| "--port needs --id <stable-id>".to_string())?;
+            // The flash settings are a stand-in: `Cli::resolve` takes them from `--chip`.
             (Board::at_port(&id, port, self.baud.unwrap_or(1_000_000)), FlashConfig::for_chip("esp32s3"), None)
         } else {
             // The `address` group is `required(true)`, so clap refuses long
@@ -318,11 +319,16 @@ impl Cli {
         // addressing one directly must not behave differently.
         let base = match (&self.address.port, self.flash.chip.as_deref()) {
             (Some(_), Some(chip)) => FlashConfig::for_chip(chip),
+            (Some(_), None) => return Err("--port needs --chip: nothing about a path tells it".into()),
             _ => base,
         };
+        let flash = self.flash.over(base);
+        // Again, since `--chip` can make the board an ESP32-S3 after its entry was judged.
+        let purpose = if self.address.recover { Purpose::Recovery } else { Purpose::Routine };
+        admit(&board, &flash, self.address.mac.is_some(), purpose)?;
         Ok(Target {
             board,
-            flash: self.flash.over(base),
+            flash,
             // A `--banner` flag beats the board's config entry.
             banner: self.banner.clone().or(config_banner),
         })
@@ -606,6 +612,33 @@ mod cli {
     fn a_port_cannot_be_used_without_a_stable_id() {
         assert!(parse(&["--port", "/dev/ttyX", "--read-identity"]).is_err());
         assert!(parse(&["--port", "/dev/ttyX", "--id", "rig-1", "--read-identity"]).is_ok());
+    }
+
+    fn resolved(args: &[&str]) -> Result<(), String> {
+        let all = [args, &["--read-identity"]].concat();
+        parse(&all).map_err(|e| e.to_string())?.resolve().map(|_| ())
+    }
+
+    /// A path names no chip, and the chip decides whether espflash is allowed.
+    #[test]
+    fn a_port_needs_its_chip_named() {
+        let e = resolved(&["--port", "/dev/x", "--id", "i"]).expect_err("no chip");
+        assert!(e.contains("--chip"), "{e}");
+        assert_eq!(resolved(&["--port", "/dev/x", "--id", "i", "--chip", "esp32"]), Ok(()));
+    }
+
+    /// espflash is all a board addressed directly by a bridge has, so an
+    /// ESP32-S3 there is a recovery whichever flag made it one.
+    #[test]
+    fn a_directly_addressed_esp32s3_takes_espflash_only_to_recover() {
+        for address in [&["--port", "/dev/x", "--id", "i"][..], &["--serial", "s"]] {
+            let s3 = [address, &["--chip", "esp32s3"]].concat();
+            let e = resolved(&s3).expect_err("routine");
+            assert!(e.contains("--recover"), "{e}");
+            assert_eq!(resolved(&[&s3[..], &["--recover"]].concat()), Ok(()));
+        }
+        assert_eq!(resolved(&["--mac", "AA:BB"]), Ok(()));
+        assert_eq!(resolved(&["--serial", "s"]), Ok(()));
     }
 
     /// Otherwise the tool claims a board, resets it, and exits having proved

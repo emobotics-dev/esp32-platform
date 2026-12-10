@@ -127,8 +127,8 @@ pub struct BoardConfig {
     pub flash: Option<String>,
 }
 
-/// What a run is for. espflash and OpenOCD may reach a board that has a probe
-/// only to recover it after it was bricked; everything else is routine.
+/// What a run is for. espflash and OpenOCD may reach an ESP32-S3, or any board
+/// with a known probe, only to recover it after it was bricked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     /// Programming and starting a board: probe-rs wherever there is a probe.
@@ -137,24 +137,47 @@ pub enum Purpose {
     Recovery,
 }
 
+/// Refuses espflash and OpenOCD on a routine run of a board probe-rs serves:
+/// one with a known probe, and every ESP32-S3, which carries its own.
+///
+/// # Errors
+/// If `purpose` is routine and such a board is reset or written by either.
+pub fn admit(board: &Board, flash: &FlashConfig, has_probe: bool, purpose: Purpose) -> Result<(), String> {
+    let recovery_only = matches!(board.reset, Reset::Espflash | Reset::OpenOcd { .. })
+        || matches!(flash.writer, Writer::Espflash | Writer::OpenOcd { .. });
+    if purpose == Purpose::Recovery || !recovery_only {
+        return Ok(());
+    }
+    let why = if has_probe {
+        "has a probe"
+    } else if flash.chip == PROBE_ONLY_CHIP {
+        "is an esp32s3, which carries its own probe: address it by `mac`"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "board {} {why}. espflash and OpenOCD may write or reset it only to recover it after it was \
+         bricked (--recover). probe-rs is the routine route.",
+        board.id
+    ))
+}
+
+/// Said to a board given by `port` that names no chip.
+pub const PORT_NEEDS_CHIP: &str = "a board given by `port` also needs `chip` (e.g. chip = \"esp32\")";
+
+/// The chip whose USB-Serial-JTAG makes probe-rs the routine route on every board.
+const PROBE_ONLY_CHIP: &str = "esp32s3";
+
 impl BoardConfig {
     /// The board and how to write it, for a run with `purpose`.
     ///
     /// # Errors
     /// As `Self::to_board`; and, for a [`Purpose::Routine`] run, if a board
-    /// with a probe names espflash or OpenOCD to write or reset it.
+    /// is refused by [`admit`].
     pub fn resolve(&self, purpose: Purpose) -> Result<(Board, FlashConfig), String> {
         let board = self.to_board()?;
         let flash = self.to_flash_config()?;
-        let recovery_only = matches!(board.reset, Reset::Espflash | Reset::OpenOcd { .. })
-            || matches!(flash.writer, Writer::Espflash | Writer::OpenOcd { .. });
-        if self.mac.is_some() && recovery_only && purpose == Purpose::Routine {
-            return Err(format!(
-                "board {} has a probe: espflash and OpenOCD may write or reset it only to recover it \
-                 after it was bricked (--recover). probe-rs is the routine route.",
-                board.id
-            ));
-        }
+        admit(&board, &flash, self.mac.is_some(), purpose)?;
         Ok((board, flash))
     }
 
@@ -232,12 +255,16 @@ impl BoardConfig {
 
     /// The flash settings for this board, over the defaults for its chip.
     ///
-    /// Without `chip`, a `serial` board is an ESP32-S31 and any other an
-    /// ESP32-S3. A `serial` board is written at its bridge's maximum rate.
+    /// Without `chip`, a `mac` board is an ESP32-S3 and a `serial` board an
+    /// ESP32-S31. A `serial` board is written at its bridge's maximum rate.
+    ///
+    /// # Errors
+    /// If a `port` board names no `chip`: nothing about a path tells it.
     fn to_flash_config(&self) -> Result<FlashConfig, String> {
         let mut c = match self.chip.as_deref() {
             Some(chip) => FlashConfig::for_chip(chip),
             None if self.serial.is_some() => FlashConfig::esp32s31(),
+            None if self.port.is_some() => return Err(PORT_NEEDS_CHIP.into()),
             None => FlashConfig::for_chip("esp32s3"),
         };
         if self.serial.is_some() {
@@ -485,8 +512,10 @@ mac = "AA:BB:CC:DD:EE:FF"
         // `baud` is the console rate and `flash_baud` the write rate. Setting
         // one must not move the other: reading a console at a write rate is how
         // a working board came back as mojibake and read as a failed boot.
-        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"b\"\nbaud = 115200\nflash_baud = 460800\n")
-            .expect("parses");
+        let c = Config::parse(
+            "[rigs.r.b]\nport = \"/dev/x\"\nid = \"b\"\nchip = \"esp32\"\nbaud = 115200\nflash_baud = 460800\n",
+        )
+        .expect("parses");
         let b = c.board(Some("r"), "b").expect("defined");
         assert_eq!(b.to_board().expect("addressable").baud, 115_200);
         assert_eq!(b.to_flash_config().expect("valid").baud, Some(460_800));
@@ -674,7 +703,10 @@ mac = "AA:BB:CC:DD:EE:FF"
     /// espflash writes a probe-less board, and a board with a probe only when asked.
     #[test]
     fn espflash_writes_only_without_a_probe_or_on_request() {
-        for toml in ["[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\n", "[rigs.r.b]\nmac = \"m\"\nflash = \"espflash\"\n"] {
+        for toml in [
+            "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nchip = \"esp32\"\n",
+            "[rigs.r.b]\nmac = \"m\"\nflash = \"espflash\"\n",
+        ] {
             let c = Config::parse(toml).expect("parses");
             assert_eq!(
                 c.board(Some("r"), "b").expect("defined").to_flash_config().expect("valid").writer,
@@ -747,8 +779,30 @@ mac = "AA:BB:CC:DD:EE:FF"
     /// writes it with espflash.
     #[test]
     fn a_routine_run_writes_a_probe_less_board_with_espflash() {
-        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\n").expect("parses");
+        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nchip = \"esp32\"\n").expect("parses");
         let (_, flash) = c.board(Some("r"), "b").expect("defined").resolve(Purpose::Routine).expect("routine");
         assert_eq!(flash.writer, Writer::Espflash);
+    }
+
+    /// An ESP32-S3 carries a probe however it is addressed, so espflash is recovery only.
+    #[test]
+    fn espflash_reaches_an_esp32s3_only_to_recover_it() {
+        for address in ["port = \"/dev/x\"\nid = \"i\"\n", "serial = \"s\"\n"] {
+            let c = Config::parse(&format!("[rigs.r.b]\n{address}chip = \"esp32s3\"\n")).expect("parses");
+            let b = c.board(Some("r"), "b").expect("defined");
+            let e = b.resolve(Purpose::Routine).expect_err(address);
+            assert!(e.contains("--recover") && e.contains("`mac`"), "{address}: {e}");
+            assert!(b.resolve(Purpose::Recovery).is_ok(), "{address}");
+        }
+    }
+
+    /// A path names no chip, and a guess would decide whether espflash is allowed.
+    #[test]
+    fn a_port_board_naming_no_chip_is_refused() {
+        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\n").expect("parses");
+        for purpose in [Purpose::Routine, Purpose::Recovery] {
+            let e = c.board(Some("r"), "b").expect("defined").resolve(purpose).expect_err("no chip");
+            assert_eq!(e, PORT_NEEDS_CHIP);
+        }
     }
 }

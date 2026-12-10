@@ -170,7 +170,7 @@ pub enum Writer {
     /// probe it names. It needs no serial port, so the capture stays attached.
     ProbeRs { probe: String },
     /// Over the ROM's serial link with espflash, which needs the port to itself.
-    /// Only for a board without a probe; on a board with one, **recovery only**.
+    /// **Recovery only** on a board with a probe and on every ESP32-S3.
     Espflash,
     /// **Recovery only**, for a bricked board: over JTAG through OpenOCD
     /// ([`crate::openocd`]), the probe named by its USB serial. Never a default.
