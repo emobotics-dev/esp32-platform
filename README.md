@@ -35,6 +35,13 @@ cargo run --release -p esp32-hil -- --board s3 --ensure-image <ELF> --capture 20
 cargo run --release -p esp32-hil -- --help
 ```
 
+A BSP or an application that drives a board carries no copy and no pin of it.
+Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
+
+```sh
+cargo install --locked --git https://github.com/emobotics-dev/esp32-platform.git esp32-hil
+```
+
 ## The firmware
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
