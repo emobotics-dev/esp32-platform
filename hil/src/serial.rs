@@ -541,6 +541,26 @@ pub(crate) mod tests {
         back
     }
 
+    /// How many descriptors this process holds on `path`.
+    pub(crate) fn own_fds_on(path: &str) -> usize {
+        // `/proc/self/fd` names the device node, never the `by-id` symlink to it.
+        let want = fs::canonicalize(path).unwrap_or_else(|_| path.into());
+        fs::read_dir("/proc/self/fd")
+            .map_or(0, |fds| fds.flatten().filter(|fd| fs::read_link(fd.path()).is_ok_and(|t| t == want)).count())
+    }
+
+    /// Whoever takes the port next (a writer that needs it to itself, a
+    /// re-open) must find it released the moment the source is gone.
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
+    fn a_dropped_drained_source_holds_the_port_no_longer() {
+        let (_controller, path) = pty();
+        let source = DrainedSource::open(&path, 1_000_000).expect("a pty opens");
+        assert_eq!(own_fds_on(&path), 2, "the reader's descriptor and the writer's");
+        drop(source);
+        assert_eq!(own_fds_on(&path), 0, "the reader thread must be gone with the source");
+    }
+
     /// The kernel echoes what a cooked port receives back to where it came
     /// from: the board, which takes its own log as console commands. The port
     /// is raw the moment `open` returns, so nothing the board sends comes back.
@@ -653,7 +673,9 @@ mod ontarget {
         sync::{Mutex, MutexGuard},
     };
 
-    use super::{CONSOLE_BAUD, ControlLines, DrainedSource, Duration, Instant, LineControl, SerialSource, fs};
+    use super::{
+        CONSOLE_BAUD, ControlLines, DrainedSource, Duration, Instant, LineControl, SerialSource, fs, tests::own_fds_on,
+    };
     use crate::{
         board,
         identity::MARKER,
@@ -746,16 +768,6 @@ mod ontarget {
     /// How many of OUR fds point at `path`. The direct assertion that `Drop`
     /// closed the descriptor: [`SerialSource::holder`] cannot answer it,
     /// because it skips our own pid on purpose.
-    fn own_fds_on(path: &str) -> usize {
-        // Canonicalise: we address the board by its `/dev/serial/by-id/...`
-        // symlink, but `/proc/self/fd` always resolves to the real device node,
-        // so a literal comparison would count zero fds and this test would pass
-        // for the wrong reason — it would stop testing `Drop` entirely.
-        let want = fs::canonicalize(path).unwrap_or_else(|_| path.into());
-        fs::read_dir("/proc/self/fd")
-            .map_or(0, |fds| fds.flatten().filter(|fd| fs::read_link(fd.path()).is_ok_and(|t| t == want)).count())
-    }
-
     #[test]
     #[ignore = "needs the rig: a CoreS3 built with m5stack-core/serial-cmd, ESP32_HIL_BOARD=<MAC>"]
     fn a_live_port_opens_configured_and_reports_its_path() {
@@ -1085,6 +1097,8 @@ pub struct DrainedSource {
     buf: Arc<(Mutex<Vec<u8>>, Condvar)>,
     /// Set on drop so the reader thread exits rather than leaking per reset.
     stop: Arc<AtomicBool>,
+    /// Joined on drop: the thread holds the port until it has ended.
+    reader: Option<std::thread::JoinHandle<()>>,
     /// First read error, kept so the next `read_available` can report it
     /// instead of the thread dying silently.
     err: Arc<Mutex<Option<String>>>,
@@ -1109,7 +1123,7 @@ impl DrainedSource {
         let stop = Arc::new(AtomicBool::new(false));
         let err = Arc::new(Mutex::new(None));
         let (b, s, e) = (Arc::clone(&buf), Arc::clone(&stop), Arc::clone(&err));
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             let mut chunk = [0u8; 4096];
             while !s.load(Ordering::Relaxed) {
                 match port.read(&mut chunk) {
@@ -1136,7 +1150,7 @@ impl DrainedSource {
                 }
             }
         });
-        Ok(Self { buf, stop, err, tx, path: src.path })
+        Ok(Self { buf, stop, reader: Some(reader), err, tx, path: src.path })
     }
 
     /// The device path, for errors that must name the board.
@@ -1174,6 +1188,11 @@ impl LineControl for DrainedSource {
 impl Drop for DrainedSource {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // The read it sits in returns within `VTIME`. A reader that panicked
+        // has let go of the port already.
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
     }
 }
 
