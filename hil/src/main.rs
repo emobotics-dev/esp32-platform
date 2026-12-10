@@ -467,6 +467,13 @@ fn run(cli: &Cli) -> Result<(), String> {
             // A panic explains a missing identity far better than a timeout
             // does, so it is asked about before the generic complaint below.
             board::no_panic(&l, &format!("board {}", target.board.id))?;
+            if let Some(rom) = board::no_image_line(&l) {
+                return Err(format!(
+                    "board {} holds no image its ROM can start: the ROM says `{rom}`.\nTranscript: {}",
+                    target.board.id,
+                    cap.display()
+                ));
+            }
             if capture == Capture::NoApplication {
                 return Err(format!(
                     "board {} never reached the application within {:?} of a reset.\n\

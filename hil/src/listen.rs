@@ -192,7 +192,7 @@ impl<S: Source> Listener<S> {
     /// bug. The returned line is whatever context exists so far and may be
     /// partial; if you intend to *parse* it, use [`Listener::wait_for_line`].
     pub fn wait_for(&mut self, pattern: &str, budget: Duration) -> Outcome {
-        self.wait(pattern, budget, false)
+        self.wait(&[pattern], budget, false)
     }
 
     /// Block until `pattern` appears **and its line is newline-terminated**.
@@ -206,13 +206,19 @@ impl<S: Source> Listener<S> {
     /// this reports [`Outcome::DeadlineExpired`] — and the bytes are still in
     /// the buffer, so the truncated line remains evidence.
     pub fn wait_for_line(&mut self, pattern: &str, budget: Duration) -> Outcome {
-        self.wait(pattern, budget, true)
+        self.wait(&[pattern], budget, true)
     }
 
-    fn wait(&mut self, pattern: &str, budget: Duration, need_newline: bool) -> Outcome {
+    /// [`Listener::wait_for_line`] for whichever of `patterns` comes first: the
+    /// caller tells them apart by the line returned.
+    pub fn wait_for_line_of(&mut self, patterns: &[&str], budget: Duration) -> Outcome {
+        self.wait(patterns, budget, true)
+    }
+
+    fn wait(&mut self, patterns: &[&str], budget: Duration, need_newline: bool) -> Outcome {
         let deadline = Instant::now() + budget;
         loop {
-            if let Some(hit) = self.scan(pattern, need_newline) {
+            if let Some(hit) = self.scan(patterns, need_newline) {
                 return Outcome::Matched(hit);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -236,7 +242,7 @@ impl<S: Source> Listener<S> {
         }
     }
 
-    /// Look for `pattern` at or after the cursor; on a hit, advance the cursor
+    /// Look for the earliest of `patterns` at or after the cursor; on a hit, advance the cursor
     /// past its line and return that line.
     ///
     /// With `need_newline`, a hit whose line has not been terminated yet is
@@ -344,10 +350,10 @@ impl<S: Source> Listener<S> {
     ///
     /// Only the returned line is converted, and lossily, because it is for a
     /// person to read; the buffer and the cursor stay bytes throughout.
-    fn scan(&mut self, pattern: &str, need_newline: bool) -> Option<String> {
+    fn scan(&mut self, patterns: &[&str], need_newline: bool) -> Option<String> {
         let from = self.cursor.min(self.buffer.len());
         let hay = &self.buffer[from..];
-        let at = find_sub(hay, pattern.as_bytes())?;
+        let at = patterns.iter().filter_map(|p| find_sub(hay, p.as_bytes())).min()?;
         let nl = hay[at..].iter().position(|&b| b == b'\n').map(|i| at + i);
         if need_newline && nl.is_none() {
             return None;
@@ -506,6 +512,17 @@ mod tests {
             other => panic!("expected a match, got {other:?}"),
         }
         assert_eq!(l.lines().len(), 1);
+    }
+
+    /// Whichever pattern's line comes first is the one returned, in either
+    /// order of naming, and the later one is still there for the next wait.
+    #[test]
+    fn the_earliest_of_several_patterns_is_the_one_matched() {
+        for patterns in [["second", "first"], ["first", "second"]] {
+            let mut l = Listener::new(Scripted::new(vec!["a first line\na second line\n"]));
+            assert_eq!(l.wait_for_line_of(&patterns, Duration::from_secs(1)), Outcome::Matched("a first line".into()));
+            assert_eq!(l.wait_for_line_of(&patterns, Duration::from_secs(1)), Outcome::Matched("a second line".into()));
+        }
     }
 
     /// A serial read lands mid-line routinely. `wait_for_line` must hold out

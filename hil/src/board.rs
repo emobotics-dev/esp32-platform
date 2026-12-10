@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::{
     identity::{self, Identity},
     listen::{Listener, Outcome, Source},
-    markers::{CONSOLE_DROP, CONSOLE_TRUNC, PANIC},
+    markers::{CONSOLE_DROP, CONSOLE_TRUNC, PANIC, ROM_NO_IMAGE},
     serial::{self, CONSOLE_BAUD, ControlLines, ControlPort, DrainedSource, LineControl},
 };
 
@@ -597,7 +597,8 @@ pub enum Capture {
     /// a bad image, a board held in the bootloader and a broken capture all
     /// look like this.
     ///
-    /// Only produced when a banner was supplied — see [`read_identity`].
+    /// Produced when a banner was supplied and never seen, or at once when the
+    /// ROM itself reports that it found no image — see [`read_identity`].
     NoApplication,
 }
 
@@ -612,6 +613,10 @@ pub enum Capture {
 /// reached the application" apart from "this image carries no identity". With
 /// `None` the two collapse into [`Capture::NoIdentity`] rather than being
 /// guessed at.
+///
+/// The ROM's "no image" line ([`ROM_NO_IMAGE`]) ends the wait at once as
+/// [`Capture::NoApplication`], with or without a banner: it is the board's own
+/// statement, so a slow but healthy boot still has the whole `budget`.
 ///
 /// **The identity is waited for first**, because `console::install` prints it
 /// *before* the application prints anything — so the banner is the later line.
@@ -628,7 +633,9 @@ pub fn read_identity<S: Source>(
     banner: Option<&str>,
     budget: Duration,
 ) -> Result<Capture, String> {
-    match l.wait_for_line(identity::MARKER, budget) {
+    match l.wait_for_line_of(&[identity::MARKER, ROM_NO_IMAGE], budget) {
+        // The ROM's own verdict: no wait, however long, produces an application.
+        Outcome::Matched(line) if !line.contains(identity::MARKER) => Ok(Capture::NoApplication),
         Outcome::Matched(line) => Ok(identity::from_line(&line).map_or(Capture::NoIdentity, Capture::Identified)),
         // No identity. A banner is what distinguishes "booted, but this image
         // cannot say what it is" from "never got as far as the application".
@@ -654,6 +661,12 @@ pub fn read_identity<S: Source>(
 #[must_use]
 pub fn console_hole<S: Source>(l: &Listener<S>) -> Option<String> {
     first_marker_line(l, CONSOLE_DROP)
+}
+
+/// The ROM's line saying flash holds no image it can start, if this capture has one.
+#[must_use]
+pub fn no_image_line<S: Source>(l: &Listener<S>) -> Option<String> {
+    first_marker_line(l, ROM_NO_IMAGE)
 }
 
 /// Did the firmware panic during this capture?
@@ -903,6 +916,21 @@ mod tests {
     /// Boot output for an image with no identity at all.
     fn boot_without_identity(extra: &str) -> String {
         format!("[00000.280 INFO ] {BANNER}\n{extra}")
+    }
+
+    /// The ROM's verdict ends the wait, banner named or not: a budget this long
+    /// would otherwise be waited out before the write a blank board needs.
+    #[test]
+    fn a_rom_that_reports_no_image_is_no_application_at_once() {
+        const BUDGET: Duration = Duration::from_secs(3);
+        let rom = "ESP-ROM:esp32s3-20210327\ninvalid header: 0xffffffff\ninvalid header: 0xffffffff\n";
+        for banner in [Some(BANNER), None] {
+            let mut l = Listener::new(Scripted::new(&[rom]));
+            let began = std::time::Instant::now();
+            assert_eq!(read_identity(&mut l, banner, BUDGET), Ok(Capture::NoApplication), "banner {banner:?}");
+            assert!(began.elapsed() < BUDGET / 4, "waited {:?} of {BUDGET:?}", began.elapsed());
+            assert_eq!(no_image_line(&l).as_deref(), Some("invalid header: 0xffffffff"), "the ROM's line is quoted");
+        }
     }
 
     #[test]
