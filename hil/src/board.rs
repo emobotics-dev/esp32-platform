@@ -467,7 +467,7 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
 ///
 /// # This is the one place a capture boundary is drawn
 ///
-/// Every reset this function performs also calls [`Listener::begin_capture`],
+/// Every reset this function performs also calls `Listener::begin_capture`,
 /// at the same point — right after quiescing, right before the physical
 /// reset — that it already calls [`Listener::discard_backlog`]. That used to
 /// be a caller's job, paired by hand at each of three call sites; two got the

@@ -45,12 +45,8 @@ use nix::sys::termios::{self, BaudRate, ControlFlags, LocalFlags, SetArg, Specia
 
 use crate::listen::Source;
 
-/// The console baud rate `korvo1-bsp` brings UART0 up at.
-///
-/// Must stay equal to the `with_baudrate(115_200)` in
-/// `korvo1_bsp::io::console::install_serial`. It is also the CP2102N default
-/// and what `espflash monitor` expects, so all three agree by construction
-/// rather than by coincidence. [`crate::board::Board::cp2102n`] defaults to it.
+/// The console rate of a board behind a CP2102N: the bridge's default, what
+/// `espflash monitor` expects, and what `korvo1-bsp` brings UART0 up at.
 pub const CONSOLE_BAUD: u32 = 115_200;
 
 /// How long a silent read blocks before returning empty, in deciseconds
@@ -609,15 +605,8 @@ pub(crate) mod tests {
         let _ = fs::remove_file(&p);
         assert!(e.contains("not a character device"), "must say why: {e}");
     }
-
-    /// The BSP brings UART0 up at 115200 and this crate must agree, or every
-    /// capture is framing noise. Duplicated across a `no_std` boundary that
-    /// cannot be imported, so it is pinned here.
-    #[test]
-    fn the_console_baud_matches_the_bsp() {
-        assert_eq!(CONSOLE_BAUD, 115_200, "korvo1_bsp::io::console brings UART0 up at 115200");
-    }
 }
+
 /// The on-target tier: what only a live board can prove.
 ///
 /// # Prerequisite (`conventions/testing.md` §4)

@@ -21,7 +21,7 @@
 //! Korvo-1's onboard CP2102N) or `port` (anything else — a Fire27 behind its
 //! bridge, a bench adapter). There is no separate "board kind" key: which one
 //! is set already says which board this is, the same way it did before a
-//! second named shape existed, and [`BoardConfig::to_board`] refuses a config
+//! second named shape existed, and `BoardConfig::to_board` refuses a config
 //! naming more than one or none. `port` remains the general escape hatch for
 //! whatever this crate does not construct a `by-id` name for — it needs its
 //! own `id`, since a lock keyed to a tty path would let two runs claim one
@@ -141,7 +141,7 @@ impl BoardConfig {
     /// The board and how to write it, for a run with `purpose`.
     ///
     /// # Errors
-    /// As [`Self::to_board`]; and, for a [`Purpose::Routine`] run, if a board
+    /// As `Self::to_board`; and, for a [`Purpose::Routine`] run, if a board
     /// with a probe names espflash or OpenOCD to write or reset it.
     pub fn resolve(&self, purpose: Purpose) -> Result<(Board, FlashConfig), String> {
         let board = self.to_board()?;

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `esp32-hil` — a hardware-in-the-loop harness for `oxibsp` boards: claim a
+//! `esp32-hil` — a hardware-in-the-loop harness for ESP32 boards: claim a
 //! board, drive it, preserve its evidence, judge the result.
 //!
-//! A **host** tool (`std`, Linux), specific to no application and to no single
-//! board. Dependencies are confined to parsing a command line and a config
-//! file, plus two ioctls and an inotify watch; the run logic takes none, so
-//! its tests are instant. The manifest says where that line falls, and why it
-//! takes no path dependency on any BSP crate.
+//! A **host** tool (`std`, Linux), specific to no application and to no board.
+//! Its dependencies parse a command line and a config file, make two ioctls
+//! and an inotify watch, and bring `esp32-platform`'s markers; the run logic
+//! takes none, so its tests are instant.
 //!
 //! It exists rather than a shell script because a runner's failures are
 //! structural: no guaranteed release leaks a tty and makes a live board look
@@ -15,24 +14,19 @@
 //! [`Drop`] and an append-only capture make the first two guarantees rather
 //! than reminders; separating decisions from I/O makes the third testable.
 //!
-//! ## What each board gives the harness
+//! ## How a board is addressed
 //!
-//! [`board::Board`] has three constructors, one per board this crate knows:
-//! [`board::Board::usb_jtag`] (a CoreS3's native USB-Serial-JTAG),
-//! [`board::Board::cp2102n`] (an ESP32-S31-Korvo-1's onboard CP2102N) and
-//! [`board::Board::at_port`] (anything else — a Fire27 behind its bridge, a
-//! bench adapter). The two named constructors differ only in *how the port
-//! and the default reset route are derived*; nothing past that point in this
-//! crate is board-specific.
+//! By the USB device its console is, never by a board's name:
 //!
-//! A CoreS3 resets over JTAG through a real debug probe
-//! ([`board::Reset::ProbeRs`]), so its console attach never lets go of the
-//! port. A Korvo-1's console is a **CP2102N, a separate chip from the
-//! ESP32-S31**: resetting the `SoC` does not re-enumerate the bridge, so it
-//! defaults to [`board::Reset::SerialLines`] — the lines pulsed on the
-//! descriptor already held — for the same reason a Fire27 does: the capture
-//! spans the entire boot, with no release, no re-open, and no window in which
-//! the board's first words go nowhere.
+//! - [`board::Board::usb_jtag`]: the chip's own USB-Serial-JTAG, named by MAC.
+//!   It carries a debug probe, so the board resets over JTAG
+//!   ([`board::Reset::ProbeRs`]) and the capture never lets go of the port.
+//! - [`board::Board::cp2102n`]: a CP2102N bridge, named by its USB serial.
+//! - [`board::Board::at_port`]: any other bridge, by its `by-id` path.
+//!
+//! A bridge is a separate chip from the `SoC` and does not reset with it, so
+//! the last two reset by [`board::Reset::SerialLines`]: the lines are pulsed
+//! on the descriptor already held and the capture spans the whole boot.
 //!
 //! ## What the board has to tell it, because nothing else can
 //!
@@ -51,7 +45,7 @@
 //! deadline — sending the next reader at the budget instead of at the panic.
 //! A panic handler that flushes synchronously before resetting gets the
 //! message to the wire anyway ([`markers::PANIC`]), and [`board::no_panic`]
-//! turns it into the failure it is, on every board this crate knows.
+//! turns it into the failure it is.
 //!
 //! ## Module boundaries
 //!

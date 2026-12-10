@@ -306,9 +306,7 @@ app_elf_sha256=d862a888b3f7";
         assert_eq!(id.hash_prefix_len(), 12);
     }
 
-    /// The marker is duplicated from `m5stack-core` (a `no_std` Xtensa crate
-    /// this host tool cannot depend on), so the one thing that can catch drift
-    /// is a captured line.
+    /// A captured line carries the marker.
     #[test]
     fn the_marker_matches_what_the_bsp_emits() {
         assert!(REAL.contains(MARKER), "the BSP's marker must appear in real output: {REAL}");

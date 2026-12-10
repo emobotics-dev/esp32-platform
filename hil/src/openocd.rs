@@ -15,7 +15,7 @@ use std::{
 
 use crate::{board::RTC_CNTL_OPTION1, flash::FlashConfig};
 
-/// The chip the commands here are written for: [`RTC_CNTL_OPTION1`] and the
+/// The chip the commands here are written for: `RTC_CNTL_OPTION1` and the
 /// `board/esp32s3-builtin.cfg` target are the S3's.
 pub const CHIP: &str = "esp32s3";
 

@@ -193,16 +193,14 @@ impl Writer {
 pub const DEFAULT_WRITE_BAUD: u32 = 921_600;
 
 impl FlashConfig {
-    /// The CoreS3 whose USB-Serial-JTAG serial is `mac`, written over its probe
-    /// with probe-rs. A MAC is required: without a named probe there is no
-    /// routine writer for a CoreS3.
+    /// An ESP32-S3 whose USB-Serial-JTAG serial is `mac`, written over that
+    /// probe with probe-rs.
     #[must_use]
     pub fn usb_jtag(mac: &str) -> Self {
         Self { writer: Writer::ProbeRs { probe: crate::board::esp_jtag_probe(mac) }, ..Self::esp32s3() }
     }
 
-    /// The ESP32-S3 settings this repo builds with, for a board whose probe is
-    /// not known: espflash is then the only writer.
+    /// An ESP32-S3 whose probe is not known: espflash is then the only writer.
     fn esp32s3() -> Self {
         Self {
             chip: "esp32s3".into(),
@@ -214,9 +212,9 @@ impl FlashConfig {
         }
     }
 
-    /// The Fire27 defaults: a plain ESP32, same 80 MHz reasoning as above.
+    /// A plain ESP32, same 80 MHz reasoning as above.
     ///
-    /// If a freshly written Fire27 does not boot, `flash_freq` is the first
+    /// If a freshly written board does not boot, `flash_freq` is the first
     /// thing to try at `40mhz` — espflash's own default, and the safe value for
     /// a flash part that cannot run at 80. That is a one-line `hil.toml` edit
     /// rather than a code change, and the failure is loud: `--ensure-image`
@@ -234,15 +232,13 @@ impl FlashConfig {
         }
     }
 
-    /// The Korvo-1 defaults this repo builds with — the same settings the
-    /// `.cargo/config.toml` runner passes, so `cargo run` and the harness
-    /// write byte-identical images.
+    /// An ESP32-S31, written by espflash at the 80 MHz `korvo1-bsp`'s runner passes.
     #[must_use]
     pub fn esp32s31() -> Self {
         Self { chip: "esp32s31".into(), ..Self::esp32s3() }
     }
 
-    /// Defaults for a named `espflash` chip, falling back to the CoreS3's for
+    /// Defaults for a named `espflash` chip, falling back to the ESP32-S3's for
     /// anything this crate has no opinion about — with `chip` set as asked, so
     /// an unknown target is still addressable rather than silently rewritten.
     #[must_use]
@@ -660,7 +656,7 @@ mod tests {
     /// or a measurement silently depends on which tool flashed it. Both are
     /// 80 MHz on esp32s31.
     #[test]
-    fn the_korvo1_default_matches_the_repos_cargo_runner() {
+    fn an_esp32s31_is_written_at_80_mhz() {
         assert_eq!(FlashConfig::esp32s31().chip, "esp32s31");
         assert_eq!(FlashConfig::esp32s31().flash_freq.as_deref(), Some("80mhz"));
     }
