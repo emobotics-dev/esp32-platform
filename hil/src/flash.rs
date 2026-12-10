@@ -142,7 +142,7 @@ pub struct FlashConfig {
     pub flash_size: Option<String>,
     /// `--flash-freq`.
     ///
-    /// Defaults to `80mhz` in [`FlashConfig::cores3`] deliberately: espflash's
+    /// Defaults to `80mhz` in [`FlashConfig::usb_jtag`] deliberately: espflash's
     /// own default is 40 MHz, code runs from flash by XIP, and a measurement
     /// must not silently depend on which tool wrote the image.
     pub flash_freq: Option<String>,
@@ -197,7 +197,7 @@ impl FlashConfig {
     /// with probe-rs. A MAC is required: without a named probe there is no
     /// routine writer for a CoreS3.
     #[must_use]
-    pub fn cores3(mac: &str) -> Self {
+    pub fn usb_jtag(mac: &str) -> Self {
         Self { writer: Writer::ProbeRs { probe: crate::board::esp_jtag_probe(mac) }, ..Self::esp32s3() }
     }
 
@@ -223,7 +223,7 @@ impl FlashConfig {
     /// verifies the write took by reading the board back, so a board that does
     /// not come up is reported and not measured.
     #[must_use]
-    pub fn fire27() -> Self {
+    pub fn esp32() -> Self {
         Self {
             chip: "esp32".into(),
             flash_size: None,
@@ -238,7 +238,7 @@ impl FlashConfig {
     /// `.cargo/config.toml` runner passes, so `cargo run` and the harness
     /// write byte-identical images.
     #[must_use]
-    pub fn korvo1() -> Self {
+    pub fn esp32s31() -> Self {
         Self { chip: "esp32s31".into(), ..Self::esp32s3() }
     }
 
@@ -248,9 +248,9 @@ impl FlashConfig {
     #[must_use]
     pub fn for_chip(chip: &str) -> Self {
         match chip {
-            "esp32" => Self::fire27(),
+            "esp32" => Self::esp32(),
             "esp32s3" => Self::esp32s3(),
-            "esp32s31" => Self::korvo1(),
+            "esp32s31" => Self::esp32s31(),
             other => Self { chip: other.to_string(), ..Self::esp32s3() },
         }
     }
@@ -641,8 +641,8 @@ mod tests {
     fn the_cores3_default_pins_the_flash_frequency() {
         // espflash defaults to 40 MHz; code runs from flash by XIP, so a
         // measurement must not depend on which tool wrote the image.
-        assert_eq!(FlashConfig::cores3("m").flash_freq.as_deref(), Some("80mhz"));
-        assert_eq!(FlashConfig::cores3("m").chip, "esp32s3");
+        assert_eq!(FlashConfig::usb_jtag("m").flash_freq.as_deref(), Some("80mhz"));
+        assert_eq!(FlashConfig::usb_jtag("m").chip, "esp32s3");
     }
 
     #[test]
@@ -650,7 +650,7 @@ mod tests {
         // A write left at espflash's default is minutes, and it is paid on
         // every iteration of a debug cycle. Both board defaults must raise it,
         // not just the one whose rig happened to be measured.
-        for cfg in [FlashConfig::cores3("m"), FlashConfig::fire27(), FlashConfig::for_chip("esp32s31")] {
+        for cfg in [FlashConfig::usb_jtag("m"), FlashConfig::esp32(), FlashConfig::for_chip("esp32s31")] {
             let baud = cfg.baud.expect("a default must pin the write rate");
             assert!(baud > 115_200, "{} writes at espflash's default {baud}", cfg.chip);
         }
@@ -661,8 +661,8 @@ mod tests {
     /// 80 MHz on esp32s31.
     #[test]
     fn the_korvo1_default_matches_the_repos_cargo_runner() {
-        assert_eq!(FlashConfig::korvo1().chip, "esp32s31");
-        assert_eq!(FlashConfig::korvo1().flash_freq.as_deref(), Some("80mhz"));
+        assert_eq!(FlashConfig::esp32s31().chip, "esp32s31");
+        assert_eq!(FlashConfig::esp32s31().flash_freq.as_deref(), Some("80mhz"));
     }
 
     /// An unknown chip stays addressable rather than being silently rewritten

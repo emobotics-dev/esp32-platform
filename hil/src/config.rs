@@ -167,8 +167,8 @@ impl BoardConfig {
     /// rather than invented.
     fn to_board(&self) -> Result<Board, String> {
         let mut b = match (&self.mac, &self.serial, &self.port) {
-            (Some(mac), None, None) => Board::cores3(mac),
-            (None, Some(serial), None) => Board::korvo1(serial),
+            (Some(mac), None, None) => Board::usb_jtag(mac),
+            (None, Some(serial), None) => Board::cp2102n(serial),
             (None, None, Some(port)) => {
                 let id = self.id.as_ref().ok_or_else(|| {
                     "a board given by `port` also needs `id` (a stable key for the lock — never a tty index)"
@@ -243,7 +243,7 @@ impl BoardConfig {
     fn to_flash_config(&self) -> Result<FlashConfig, String> {
         let mut c = match self.chip.as_deref() {
             Some(chip) => FlashConfig::for_chip(chip),
-            None if self.serial.is_some() => FlashConfig::korvo1(),
+            None if self.serial.is_some() => FlashConfig::esp32s31(),
             None => FlashConfig::for_chip("esp32s3"),
         };
         if let Some(v) = &self.flash_size {

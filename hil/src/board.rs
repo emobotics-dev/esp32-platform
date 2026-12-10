@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::{
     identity::{self, Identity},
     listen::{Listener, Outcome, Source},
-    markers,
+    markers::{CONSOLE_DROP, CONSOLE_TRUNC, PANIC},
     serial::{self, CONSOLE_BAUD, ControlLines, ControlPort, DrainedSource, LineControl},
 };
 
@@ -50,17 +50,6 @@ pub const QUIET_FOR: Duration = Duration::from_millis(150);
 /// saying so.
 pub const QUIESCE_BUDGET: Duration = Duration::from_secs(3);
 
-/// What the firmware's console writes when its ring overran.
-///
-/// Re-exported from [`crate::markers`], the single declaration site every
-/// marker constant lives in — kept under its historical name here since so
-/// much of this module already reads `DROP_MARKER`.
-pub use markers::CONSOLE_DROP as DROP_MARKER;
-/// What the firmware's panic handler writes before flushing and resetting.
-///
-/// Re-exported from [`crate::markers`] — see [`DROP_MARKER`].
-pub use markers::PANIC as PANIC_MARKER;
-
 /// The `by-id` name Linux gives the Korvo-1's onboard console bridge.
 ///
 /// udev builds it from the USB descriptors, so it is **stable by
@@ -69,10 +58,6 @@ pub use markers::PANIC as PANIC_MARKER;
 /// which is the board's stable identity for both the path and the lock.
 const CP2102N_PREFIX: &str = "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_";
 const CP2102N_SUFFIX: &str = "-if00-port0";
-
-/// What `m5stack-core`'s console appends to a line longer than its line
-/// buffer, cut to fit. Duplicated from `m5stack_core::io::console_line`.
-pub const TRUNC_MARKER: &str = "[CONSOLE-TRUNC]";
 
 /// How long `EN` is held low by [`reset_lines_sequence`].
 ///
@@ -255,7 +240,7 @@ pub enum Reset {
         /// `VID:PID:Serial`. **Load-bearing on a rig with more than one
         /// probe**: unqualified, `probe-rs reset` prompts or picks, so
         /// it can restart somebody else's board. Derived from the MAC
-        /// for a CoreS3 ([`Board::jtag_probe`]).
+        /// for a board named by MAC ([`esp_jtag_probe`]).
         probe: Option<String>,
     },
     /// Over the serial port's `RTS`/`DTR` lines, driven **in this process** on
@@ -319,7 +304,7 @@ impl Board {
     /// class of defect rather than guarding against it — there is nothing to
     /// re-resolve after a reset and therefore nothing to forget.
     #[must_use]
-    pub fn cores3(mac: &str) -> Self {
+    pub fn usb_jtag(mac: &str) -> Self {
         Self {
             id: mac.to_string(),
             port: format!("/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_{mac}-if00"),
@@ -345,7 +330,7 @@ impl Board {
     ///
     /// Baud is [`CONSOLE_BAUD`], which is what the BSP brings UART0 up at.
     #[must_use]
-    pub fn korvo1(adapter_serial: &str) -> Self {
+    pub fn cp2102n(adapter_serial: &str) -> Self {
         Self {
             id: adapter_serial.to_string(),
             port: format!("{CP2102N_PREFIX}{adapter_serial}{CP2102N_SUFFIX}"),
@@ -361,7 +346,7 @@ impl Board {
     /// adapter). `id` must still be stable; the lock refuses a tty path.
     ///
     /// The port is **not** derived from an adapter serial the way
-    /// [`Board::cores3`] derives one from a MAC, and that is deliberate: a
+    /// [`Board::usb_jtag`] derives one from a MAC, and that is deliberate: a
     /// CoreS3's bridge is on the die and its `by-id` name has exactly one
     /// shape, whereas M5Stack has shipped ESP32 boards behind more than one
     /// USB-serial chip — a 1a86 (CH-series) on this bench, a CP2104 elsewhere —
@@ -376,21 +361,6 @@ impl Board {
     #[must_use]
     pub fn at_port(id: &str, port: &str, baud: u32) -> Self {
         Self { id: id.to_string(), port: port.to_string(), baud, reset: Reset::SerialLines }
-    }
-
-    /// The `probe-rs` probe selector for a board whose `SoC` USB-Serial-JTAG
-    /// MAC is known.
-    ///
-    /// Espressif's `VID:PID` is fixed and the probe's serial is the MAC, so a
-    /// probe can be named exactly rather than left for `probe-rs` to choose —
-    /// which on a rig with two boards can restart the wrong one.
-    /// [`Board::cores3`] uses this to build its own [`Reset::ProbeRs`]; a
-    /// Korvo-1 rig wired to its `SoC`'s USB-Serial-JTAG can use it too,
-    /// through `hil.toml`'s `probe` key, since the derivation is the same
-    /// fact for either chip.
-    #[must_use]
-    pub fn jtag_probe(mac: &str) -> String {
-        format!("{ESP_JTAG_VID_PID}:{mac}")
     }
 }
 
@@ -683,12 +653,12 @@ pub fn read_identity<S: Source>(
 /// a caller can quote it.
 #[must_use]
 pub fn console_hole<S: Source>(l: &Listener<S>) -> Option<String> {
-    first_marker_line(l, DROP_MARKER)
+    first_marker_line(l, CONSOLE_DROP)
 }
 
 /// Did the firmware panic during this capture?
 ///
-/// The panic handler writes [`PANIC_MARKER`] and flushes synchronously before
+/// The panic handler writes [`PANIC`] and flushes synchronously before
 /// resetting, so unlike most last words this one reliably reaches the wire. A
 /// panicked board still *looks* alive to a capture — it simply stops saying
 /// anything new — so without this a run that died would be reported as a
@@ -698,9 +668,9 @@ pub fn console_hole<S: Source>(l: &Listener<S>) -> Option<String> {
 #[must_use]
 pub fn panic_line<S: Source>(l: &Listener<S>) -> Option<String> {
     let hay = String::from_utf8_lossy(l.fresh_bytes());
-    let at = hay.find(PANIC_MARKER)?;
+    let at = hay.find(PANIC)?;
     let mut lines = hay[at..].lines();
-    let first = lines.next().unwrap_or(PANIC_MARKER).trim_end();
+    let first = lines.next().unwrap_or(PANIC).trim_end();
 
     // `on_panic` emits one `writeln!("[PANIC] {info}")`, but a `PanicInfo`
     // renders as TWO lines — `panicked at <file>:<line>:<col>:` and then the
@@ -773,7 +743,7 @@ pub fn hole_result(what: &str, marker: Option<&str>) -> Result<(), String> {
 pub fn cut_line<S: Source>(l: &Listener<S>) -> Option<String> {
     String::from_utf8_lossy(l.fresh_bytes())
         .lines()
-        .find(|line| line.contains(TRUNC_MARKER))
+        .find(|line| line.contains(CONSOLE_TRUNC))
         .map(|line| line.trim().to_string())
 }
 
@@ -1006,7 +976,7 @@ mod tests {
     /// every conclusion.
     #[test]
     fn a_capture_with_a_hole_refuses_to_support_a_conclusion() {
-        let mut l = Listener::new(Scripted::new(&[&format!("{DROP_MARKER} 512B]\n"), &boot("")]));
+        let mut l = Listener::new(Scripted::new(&[&format!("{CONSOLE_DROP} 512B]\n"), &boot("")]));
         let _ = read_identity(&mut l, Some(BANNER), SHORT);
         let e = no_holes(&l, "board X").expect_err("a hole must veto");
         assert!(e.contains("overran"), "{e}");
@@ -1016,7 +986,7 @@ mod tests {
 
     #[test]
     fn a_cut_line_refuses_to_support_a_conclusion() {
-        let cut = format!("report: a=1 b {TRUNC_MARKER}\n");
+        let cut = format!("report: a=1 b {CONSOLE_TRUNC}\n");
         let mut l = Listener::new(Scripted::new(&[&boot(ID_LINE), &cut]));
         let _ = read_identity(&mut l, Some(BANNER), SHORT);
         let _ = l.wait_for_line("report:", SHORT);
@@ -1045,7 +1015,7 @@ mod tests {
     /// the whole transcript, exactly like this test's "before" assertion.
     #[test]
     fn a_hole_before_begin_capture_does_not_poison_the_capture_after_it() {
-        let mut l = Listener::new(Scripted::new(&[&format!("{DROP_MARKER} 512B]\n")]));
+        let mut l = Listener::new(Scripted::new(&[&format!("{CONSOLE_DROP} 512B]\n")]));
         let _ = read_identity(&mut l, None, SHORT);
         assert!(console_hole(&l).is_some(), "sanity: the marker is visible with no boundary drawn yet");
         l.begin_capture();
@@ -1058,7 +1028,7 @@ mod tests {
     /// previous one.
     #[test]
     fn a_hole_after_begin_capture_is_still_visible() {
-        let mut l = Listener::new(Scripted::new(&[&boot(""), &format!("{DROP_MARKER} 512B]\n")]));
+        let mut l = Listener::new(Scripted::new(&[&boot(""), &format!("{CONSOLE_DROP} 512B]\n")]));
         let _ = read_identity(&mut l, Some(BANNER), SHORT);
         l.begin_capture();
         assert_eq!(console_hole(&l), None, "nothing past the boundary has arrived yet");
@@ -1082,7 +1052,7 @@ mod tests {
     #[test]
     fn a_panic_in_the_capture_is_an_error_naming_the_message() {
         let mut l = Listener::new(Scripted::new(&[&boot(&format!(
-            "{PANIC_MARKER} panicked at examples/console_panic.rs:71:5:\n\
+            "{PANIC} panicked at examples/console_panic.rs:71:5:\n\
              console_panic: deliberate — if you can read THIS TAIL, the panic flush works\n",
         ))]));
         let _ = read_identity(&mut l, Some(BANNER), SHORT);
@@ -1098,7 +1068,7 @@ mod tests {
     #[test]
     fn a_single_line_panic_does_not_swallow_the_next_line() {
         let mut l = Listener::new(Scripted::new(&[&boot(&format!(
-            "{PANIC_MARKER} panicked at 'index out of bounds', src/board/display.rs:212\n\
+            "{PANIC} panicked at 'index out of bounds', src/board/display.rs:212\n\
              [00000.290 INFO ] unrelated line that must stay out of the report\n",
         ))]));
         let _ = read_identity(&mut l, Some(BANNER), SHORT);
@@ -1112,7 +1082,7 @@ mod tests {
     /// would still find it, but scanning raw bytes is what guarantees it.
     #[test]
     fn an_unterminated_panic_is_still_found() {
-        let line = format!("[00000.280 INFO ] display up\n{PANIC_MARKER} panicked at 'assertion failed");
+        let line = format!("[00000.280 INFO ] display up\n{PANIC} panicked at 'assertion failed");
         let mut l = Listener::new(Scripted::new(&[&line]));
         let _ = read_identity(&mut l, None, SHORT);
         let e = no_panic(&l, "during the capture").expect_err("must fail");
@@ -1133,7 +1103,7 @@ mod tests {
     /// never clear the report.
     #[test]
     fn a_panic_before_begin_capture_does_not_poison_the_capture_after_it() {
-        let line = format!("{PANIC_MARKER} panicked at 'x', src/lib.rs:9\n");
+        let line = format!("{PANIC} panicked at 'x', src/lib.rs:9\n");
         let mut l = Listener::new(Scripted::new(&[&line]));
         let _ = read_identity(&mut l, None, SHORT);
         assert!(panic_line(&l).is_some(), "sanity: the marker is visible with no boundary drawn yet");
@@ -1141,31 +1111,21 @@ mod tests {
         assert_eq!(panic_line(&l), None, "a marker from BEFORE begin_capture must not poison this capture");
     }
 
-    /// The two markers are a contract with the firmware that cannot be
-    /// imported (`crate::markers` says why), so `tools/ci/guard-markers.sh`
-    /// pins their VALUES against `oxibsp-common/src/markers.rs` on every run
-    /// — the check a Rust-side `assert_eq!` on a same-crate constant could
-    /// never make cross-crate. What this test proves instead, and what a CI
-    /// guard cannot: that [`panic_line`] extracts the right substring from a
-    /// line shaped the way the real `writeln!(RingWriter, "{PANIC_MARKER}
-    /// {info}")` produces one.
+    /// [`panic_line`] takes the whole line a panic handler prints.
     #[test]
     fn the_panic_marker_is_extracted_from_a_realistic_line() {
-        let line = format!("{PANIC_MARKER} panicked at 'x', src/lib.rs:9\n");
+        let line = format!("{PANIC} panicked at 'x', src/lib.rs:9\n");
         let mut l = Listener::new(Scripted::new(&[&line]));
-        let _ = l.wait_for(PANIC_MARKER, SHORT);
+        let _ = l.wait_for(PANIC, SHORT);
         assert_eq!(panic_line(&l).as_deref(), Some(line.trim_end()));
     }
 
-    /// The drop marker's counterpart: [`console_hole`] must extract the same
-    /// way from a realistic emitted line. Value equality with the firmware's
-    /// own copy is `guard-markers.sh`'s job, not this test's — see
-    /// [`the_panic_marker_is_extracted_from_a_realistic_line`].
+    /// [`console_hole`] takes the whole marker a console prints.
     #[test]
     fn the_drop_marker_is_extracted_from_a_realistic_line() {
-        let emitted = format!("{DROP_MARKER} 512B]\n");
+        let emitted = format!("{CONSOLE_DROP} 512B]\n");
         let mut l = Listener::new(Scripted::new(&[&emitted]));
-        let _ = l.wait_for(DROP_MARKER, SHORT);
+        let _ = l.wait_for(CONSOLE_DROP, SHORT);
         assert_eq!(console_hole(&l).as_deref(), Some(emitted.trim_end()));
     }
 
@@ -1285,7 +1245,7 @@ mod tests {
 
     #[test]
     fn a_cores3_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
-        let b = Board::cores3("1C:DB:D4:BA:83:38");
+        let b = Board::usb_jtag("1C:DB:D4:BA:83:38");
         assert!(b.port.starts_with("/dev/serial/by-id/"), "{}", b.port);
         assert!(b.port.contains("1C:DB:D4:BA:83:38"));
         assert!(!b.port.contains("ttyACM"), "a tty index renumbers on replug: {}", b.port);
@@ -1329,7 +1289,7 @@ mod tests {
     /// would be throwing that away.
     #[test]
     fn a_korvo1_defaults_to_the_held_line_reset() {
-        assert_eq!(Board::korvo1("0080687f0b72f011861dfd9e1045c30f").reset, Reset::SerialLines);
+        assert_eq!(Board::cp2102n("0080687f0b72f011861dfd9e1045c30f").reset, Reset::SerialLines);
     }
 
     /// Addressed by a stable `by-id` symlink built from the CP2102N's serial,
@@ -1338,7 +1298,7 @@ mod tests {
     #[test]
     fn a_korvo1_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
         let serial = "0080687f0b72f011861dfd9e1045c30f";
-        let b = Board::korvo1(serial);
+        let b = Board::cp2102n(serial);
         assert!(b.port.starts_with("/dev/serial/by-id/"), "{}", b.port);
         assert!(b.port.contains(serial), "{}", b.port);
         assert!(b.port.contains("CP2102N"), "must name the onboard bridge: {}", b.port);
@@ -1358,18 +1318,18 @@ mod tests {
         // makes the pinned value harder to compare with what udev
         // actually printed.
         const REAL_UDEV_NAME: &str = "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_0080687f0b72f011861dfd9e1045c30f-if00-port0";
-        assert_eq!(Board::korvo1("0080687f0b72f011861dfd9e1045c30f").port, REAL_UDEV_NAME);
+        assert_eq!(Board::cp2102n("0080687f0b72f011861dfd9e1045c30f").port, REAL_UDEV_NAME);
     }
 
     /// The console runs at the BSP's baud without anyone having to say so.
     #[test]
     fn a_korvo1_defaults_to_the_console_baud() {
-        assert_eq!(Board::korvo1("s").baud, CONSOLE_BAUD);
+        assert_eq!(Board::cp2102n("s").baud, CONSOLE_BAUD);
     }
 
     /// A probe is NAMED, not left to probe-rs to choose: on a rig with two ESP
     /// JTAG probes an unqualified reset can restart the other board. Shared by
-    /// [`Board::cores3`] and available for a Korvo-1 rig wired to its own
+    /// [`Board::usb_jtag`] and available for a Korvo-1 rig wired to its own
     /// USB-Serial-JTAG.
     #[test]
     fn a_jtag_probe_selector_carries_the_espressif_vid_pid() {
@@ -1452,9 +1412,9 @@ pub(crate) mod ontarget {
             let id = b.rsplit('/').next().unwrap_or(&b);
             Board::at_port(id, &b, 1_000_000)
         } else if b.contains(':') {
-            Board::cores3(&b)
+            Board::usb_jtag(&b)
         } else {
-            Board::korvo1(&b)
+            Board::cp2102n(&b)
         }
     }
 
@@ -1462,7 +1422,7 @@ pub(crate) mod ontarget {
     ///
     /// A MAC names a CoreS3 and a bare hex string a Korvo-1, both of whose
     /// chips are known. Anything else is addressed by path and could be any
-    /// ESP32, so the chip must be stated — `FlashConfig::cores3(mac)` on a Fire27
+    /// ESP32, so the chip must be stated — `FlashConfig::usb_jtag(mac)` on a Fire27
     /// makes `espflash` refuse with "Chip provided with `-c/--chip` (esp32s3)
     /// does not match the detected chip (esp32)", and only when a write is
     /// finally needed. It refuses rather than mis-writing, so the cost is a
@@ -1477,7 +1437,7 @@ pub(crate) mod ontarget {
             "ESP32_HIL_CHIP is unset and this board is addressed by path, so its chip cannot be \
              inferred — set it (e.g. esp32 for a Fire27, esp32s31 for a bench-wired Korvo-1)"
         );
-        if b.contains(':') { FlashConfig::cores3(&b) } else { FlashConfig::korvo1() }
+        if b.contains(':') { FlashConfig::usb_jtag(&b) } else { FlashConfig::esp32s31() }
     }
 
     /// The application banner, if the caller named one. Optional on purpose:

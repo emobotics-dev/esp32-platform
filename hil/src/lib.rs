@@ -18,8 +18,8 @@
 //! ## What each board gives the harness
 //!
 //! [`board::Board`] has three constructors, one per board this crate knows:
-//! [`board::Board::cores3`] (a CoreS3's native USB-Serial-JTAG),
-//! [`board::Board::korvo1`] (an ESP32-S31-Korvo-1's onboard CP2102N) and
+//! [`board::Board::usb_jtag`] (a CoreS3's native USB-Serial-JTAG),
+//! [`board::Board::cp2102n`] (an ESP32-S31-Korvo-1's onboard CP2102N) and
 //! [`board::Board::at_port`] (anything else — a Fire27 behind its bridge, a
 //! bench adapter). The two named constructors differ only in *how the port
 //! and the default reset route are derived*; nothing past that point in this

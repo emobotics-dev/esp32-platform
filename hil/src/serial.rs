@@ -50,7 +50,7 @@ use crate::listen::Source;
 /// Must stay equal to the `with_baudrate(115_200)` in
 /// `korvo1_bsp::io::console::install_serial`. It is also the CP2102N default
 /// and what `espflash monitor` expects, so all three agree by construction
-/// rather than by coincidence. [`crate::board::Board::korvo1`] defaults to it.
+/// rather than by coincidence. [`crate::board::Board::cp2102n`] defaults to it.
 pub const CONSOLE_BAUD: u32 = 115_200;
 
 /// How long a silent read blocks before returning empty, in deciseconds
@@ -704,7 +704,7 @@ mod ontarget {
     ///
     /// Accepts **any** of the three shapes this crate addresses a board by,
     /// turned into a path the one way the crate does it — via
-    /// [`crate::board::Board::cores3`] or [`crate::board::Board::korvo1`], so
+    /// [`crate::board::Board::usb_jtag`] or [`crate::board::Board::cp2102n`], so
     /// the tests and the tool cannot disagree about how a board is addressed —
     /// or a full `/dev/serial/by-id/...` path, which is how a board behind an
     /// external bridge (a Fire27, a bench adapter) is named, since its by-id
@@ -718,9 +718,9 @@ mod ontarget {
         if board.starts_with('/') {
             board
         } else if board.contains(':') {
-            crate::board::Board::cores3(&board).port
+            crate::board::Board::usb_jtag(&board).port
         } else {
-            crate::board::Board::korvo1(&board).port
+            crate::board::Board::cp2102n(&board).port
         }
     }
 
