@@ -124,23 +124,30 @@ pub fn probe_rs_reset_plan(chip: &str, probe: Option<&str>, lands: Lands) -> Res
     Ok(plan)
 }
 
-/// Run a probe-rs reset plan.
-fn run_probe_rs(id: &str, plan: &[Vec<String>]) -> Result<(), String> {
+/// Put right the control endpoint a probe-rs run leaves wedged on an Espressif
+/// USB-JTAG ([`crate::usb`]). Any other probe is left alone.
+pub(crate) fn after_probe_rs(probe: Option<&str>) -> Result<(), String> {
+    match probe.and_then(|p| p.strip_prefix(ESP_JTAG_VID_PID)).and_then(|p| p.strip_prefix(':')) {
+        Some(serial) => crate::usb::complete_a_control_read(serial),
+        None => Ok(()),
+    }
+}
+
+/// Run a probe-rs reset plan against `probe`.
+fn run_probe_rs(id: &str, probe: Option<&str>, plan: &[Vec<String>]) -> Result<(), String> {
     check_probe_rs()?;
-    for args in plan {
+    let ran = plan.iter().try_for_each(|args| {
         let out = std::process::Command::new("probe-rs")
             .args(args)
             .output()
             .map_err(|e| format!("cannot run probe-rs: {e} — is it installed?"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "probe-rs {} failed on board {id}: {}",
-                args[0],
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+        if out.status.success() {
+            return Ok(());
         }
-    }
-    Ok(())
+        Err(format!("probe-rs {} failed on board {id}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim()))
+    });
+    // Whatever probe-rs achieved, it opened the probe: its failure is the one reported.
+    ran.and(after_probe_rs(probe))
 }
 
 /// Park `board` in its ROM downloader, or bring it back to its firmware.
@@ -151,7 +158,7 @@ fn run_probe_rs(id: &str, plan: &[Vec<String>]) -> Result<(), String> {
 /// If the route cannot reach the board, or reports failure.
 pub fn park(board: &Board, lands: Lands) -> Result<(), String> {
     if let Reset::ProbeRs { chip, probe } = &board.reset {
-        return run_probe_rs(&board.id, &probe_rs_reset_plan(chip, probe.as_deref(), lands)?);
+        return run_probe_rs(&board.id, probe.as_deref(), &probe_rs_reset_plan(chip, probe.as_deref(), lands)?);
     }
     let mut cmd = std::process::Command::new("espflash");
     if lands == Lands::RomLoader {
@@ -426,7 +433,8 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
             return reset_lines_sequence(&lines, &board.id);
         }
         Reset::ProbeRs { chip, probe } => {
-            return run_probe_rs(&board.id, &probe_rs_reset_plan(chip, probe.as_deref(), Lands::Firmware)?);
+            let plan = probe_rs_reset_plan(chip, probe.as_deref(), Lands::Firmware)?;
+            return run_probe_rs(&board.id, probe.as_deref(), &plan);
         }
         Reset::OpenOcd { serial } => return crate::openocd::reset(serial),
         Reset::Espflash => (
@@ -1415,6 +1423,8 @@ pub(crate) mod ontarget {
 
     /// What an ESP32-S3's ROM downloader prints once it is listening.
     const ROM_WAITING: &str = "waiting for download";
+    /// A healthy open takes milliseconds; the wedge cost five seconds.
+    const OPENS_WITHIN: Duration = Duration::from_secs(1);
     /// How long a parked board is watched for the identity it must not print.
     const PARKED_FOR: Duration = Duration::from_secs(4);
 
@@ -1605,5 +1615,21 @@ pub(crate) mod ontarget {
         land(&board, &mut l, Lands::Firmware).expect("release");
         let released = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port, released");
         assert!(matches!(released, Capture::Identified(_)), "a released board did not identify itself: {released:?}");
+    }
+    /// The port opens at once after a reset, whatever tool made it.
+    ///
+    /// A probe-rs run used to leave an ESP32-S3's control endpoint wedged
+    /// ([`crate::usb`]), and the next open waited out the kernel's 5 s.
+    #[test]
+    #[ignore = "needs the rig: a board printing an identity, ESP32_HIL_BOARD=<MAC>"]
+    fn the_port_opens_at_once_after_every_reset() {
+        let board = board();
+        for i in 1..=cycles("ESP32_HIL_OPEN_CYCLES", 5) {
+            super::hard_reset(&board).unwrap_or_else(|e| panic!("cycle {i}: reset: {e}"));
+            let began = std::time::Instant::now();
+            let port = serial::open_when_back(&board.port, board.baud, RETURN_BUDGET).expect("the port, back");
+            assert!(began.elapsed() < OPENS_WITHIN, "cycle {i}: the port took {:?} to open", began.elapsed());
+            drop(port);
+        }
     }
 }

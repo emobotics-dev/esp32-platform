@@ -82,4 +82,5 @@ pub mod markers;
 pub mod openocd;
 pub mod report;
 pub mod serial;
+mod usb;
 pub mod wait;

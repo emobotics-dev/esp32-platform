@@ -333,7 +333,9 @@ fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), Stri
     if let Some(f) = &cfg.flash_freq {
         cmd.args(["--idf-flash-freq", f]);
     }
-    tool_result("probe-rs", cmd.arg(elf), elf, probe)
+    let written = tool_result("probe-rs", cmd.arg(elf), elf, probe);
+    // Whatever probe-rs achieved, it opened the probe: its failure is the one reported.
+    written.and(crate::board::after_probe_rs(Some(probe)))
 }
 
 fn write_espflash(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), String> {

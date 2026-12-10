@@ -13,7 +13,7 @@ name = "esp32-hil"
 path = "src/main.rs"
 
 [lints.rust]
-# Allowed at two sites, each a syscall std lacks: a tty's modem lines and flock.
+# Allowed where std lacks the syscall: a tty's modem lines, flock, a USB control transfer.
 unsafe_code = "deny"
 warnings = "deny"
 
