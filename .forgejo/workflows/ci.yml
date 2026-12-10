@@ -21,7 +21,7 @@ jobs:
   host:
     name: Format, lint and test (host)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
@@ -31,7 +31,7 @@ jobs:
   targets:
     name: Lint (${{ matrix.target }})
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     strategy:
       matrix:
         target: [xtensa-esp32s3-none-elf, riscv32imafc-unknown-none-elf]
@@ -42,7 +42,7 @@ jobs:
   miri:
     name: Miri (turn's atomics, 32 thread schedules)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     steps:
       - uses: actions/checkout@v4
       # `turn` is lock-free; this is what checks its atomics for data races and
