@@ -247,6 +247,10 @@ impl ControlLines {
     /// silent, looking for all the world like an image that fails to boot.
     /// That is the failure `board::reset_lines_sequence`'s test pins.
     pub const RESET: Self = Self { rts: true, dtr: false };
+
+    /// `DTR` alone: `EN` high, `IO0` **low**. Released from reset into this,
+    /// the chip starts its ROM downloader instead of the application.
+    pub const DOWNLOAD: Self = Self { rts: false, dtr: true };
 }
 
 /// Anything whose tty control lines can be driven.

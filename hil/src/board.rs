@@ -78,6 +78,16 @@ pub const EN_LOW_HOLD: Duration = Duration::from_millis(100);
 /// takes.
 pub const LINE_SETTLE: Duration = Duration::from_millis(20);
 
+/// How long `IO0` stays low after `EN` is released into the downloader:
+/// esptool's 50 ms, long enough for the ROM to sample the strap.
+pub const IO0_LOW_HOLD: Duration = Duration::from_millis(50);
+
+/// What a ROM prints once its downloader is listening.
+pub const ROM_WAITING: &str = "waiting for download";
+
+/// How long a parked or released board has to show where it landed.
+pub const LANDING_BUDGET: Duration = IDENTITY_BUDGET;
+
 /// Espressif's USB-Serial-JTAG `VID:PID`, which `probe-rs` prefixes to a
 /// probe's serial number: `303a:1001:<MAC>`.
 const ESP_JTAG_VID_PID: &str = "303a:1001";
@@ -150,16 +160,62 @@ fn run_probe_rs(id: &str, probe: Option<&str>, plan: &[Vec<String>]) -> Result<(
     ran.and(after_probe_rs(probe))
 }
 
-/// Park `board` in its ROM downloader, or bring it back to its firmware.
+/// Park `board` in its ROM downloader, or bring it back to its firmware, with
+/// `l` attached, and return the line that shows where it landed.
 ///
-/// A board with a probe is parked over JTAG; one without has only espflash.
+/// A tool's exit status says nothing about where the chip went, so this waits
+/// for the board itself: [`ROM_WAITING`] when parked, its identity (or
+/// `banner`, for an image without one) when released. A probe keeps the port,
+/// and a serial-lines board is driven into the downloader on the port held,
+/// so the ROM's lines land in the capture. Only espflash must let go: parked
+/// that way, the evidence is espflash's own report of the chip it reached.
 ///
 /// # Errors
-/// If the route cannot reach the board, or reports failure.
-pub fn park(board: &Board, lands: Lands) -> Result<(), String> {
-    if let Reset::ProbeRs { chip, probe } = &board.reset {
-        return run_probe_rs(&board.id, probe.as_deref(), &probe_rs_reset_plan(chip, probe.as_deref(), lands)?);
+/// If the route fails, or the board does not show the landing within
+/// [`LANDING_BUDGET`]; the error quotes what it said instead.
+pub fn park(
+    board: &Board,
+    l: &mut Listener<DrainedSource>,
+    lands: Lands,
+    banner: Option<&str>,
+) -> Result<String, String> {
+    let _ = barrier(l);
+    match &board.reset {
+        Reset::ProbeRs { chip, probe } => {
+            run_probe_rs(&board.id, probe.as_deref(), &probe_rs_reset_plan(chip, probe.as_deref(), lands)?)?;
+        }
+        Reset::SerialLines => {
+            let held = l
+                .source_mut()
+                .ok_or_else(|| format!("board {}: the listener has no port — an earlier reconnect failed", board.id))?;
+            match lands {
+                Lands::RomLoader => download_lines_sequence(held, &board.id)?,
+                Lands::Firmware => reset_lines_sequence(held, &board.id)?,
+            }
+        }
+        Reset::Espflash | Reset::OpenOcd { .. } => {
+            let mut report = String::new();
+            l.across_reset(|| {
+                report = park_with_espflash(board, lands)?;
+                crate::serial::open_when_back(&board.port, board.baud, RETURN_BUDGET)
+            })?;
+            if lands == Lands::RomLoader {
+                return report
+                    .lines()
+                    .find(|line| line.contains(ESPFLASH_CHIP))
+                    .map(|line| format!("espflash: {}", line.trim()))
+                    .ok_or_else(|| format!("board {}: espflash parked it but named no chip: {report:?}", board.id));
+            }
+        }
     }
+    landed(&board.id, l, lands, banner, LANDING_BUDGET)
+}
+
+/// What espflash's `board-info` prints once it is talking to the ROM loader.
+const ESPFLASH_CHIP: &str = "Chip type:";
+
+/// espflash's park or release; its stdout, for the chip it reports.
+fn park_with_espflash(board: &Board, lands: Lands) -> Result<String, String> {
     let mut cmd = std::process::Command::new("espflash");
     if lands == Lands::RomLoader {
         cmd.args(["board-info", "--before", "default-reset", "--after", "no-reset"]);
@@ -168,13 +224,47 @@ pub fn park(board: &Board, lands: Lands) -> Result<(), String> {
     }
     let out = cmd.args(["--port", &board.port, "--non-interactive"]).output().map_err(|e| format!("espflash: {e}"))?;
     if out.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         Err(format!(
             "{}: espflash could not park or release it: {}",
             board.port,
             String::from_utf8_lossy(&out.stderr).trim()
         ))
+    }
+}
+
+/// Wait for the board to show it landed where `lands` says.
+fn landed<S: Source>(
+    id: &str,
+    l: &mut Listener<S>,
+    lands: Lands,
+    banner: Option<&str>,
+    budget: Duration,
+) -> Result<String, String> {
+    let said = |l: &Listener<S>| {
+        let all = String::from_utf8_lossy(l.fresh_bytes()).into_owned();
+        let tail: Vec<&str> = all.lines().rev().take(6).collect();
+        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+    };
+    match lands {
+        Lands::RomLoader => match l.wait_for_line(ROM_WAITING, budget) {
+            Outcome::Matched(line) => Ok(line),
+            Outcome::DeadlineExpired => {
+                Err(format!("board {id}: not parked — no `{ROM_WAITING}` within {budget:?}; it said: {:?}", said(l)))
+            }
+            Outcome::SourceFailed(m) => Err(m),
+        },
+        Lands::Firmware => match read_identity(l, banner, budget)? {
+            Capture::Identified(who) => Ok(who.to_string()),
+            Capture::Unreadable(line) => Ok(line),
+            Capture::NoIdentity if banner.is_some() => Ok(format!("banner {:?}", banner.unwrap_or_default())),
+            other => Err(format!(
+                "board {id}: not released — {other:?} within {budget:?}{}; it said: {:?}",
+                if banner.is_none() { " (an image without an identity needs a banner)" } else { "" },
+                said(l)
+            )),
+        },
     }
 }
 
@@ -369,6 +459,25 @@ impl Board {
     pub fn at_port(id: &str, port: &str, baud: u32) -> Self {
         Self { id: id.to_string(), port: port.to_string(), baud, reset: Reset::SerialLines }
     }
+}
+
+/// Release `EN` with `IO0` held low, as esptool does, so the chip comes up in
+/// its ROM downloader. Driven on the held port, so the ROM's lines are captured.
+///
+/// # Errors
+/// If a line cannot be driven.
+pub fn download_lines_sequence<T: LineControl>(lines: &T, id: &str) -> Result<(), String> {
+    let step = |want: ControlLines, what: &str| {
+        lines.set_control_lines(want).map_err(|e| format!("board {id}: cannot {what}: {e}"))
+    };
+    step(ControlLines::IDLE, "release the reset lines")?;
+    std::thread::sleep(LINE_SETTLE);
+    step(ControlLines::RESET, "pull EN low")?;
+    std::thread::sleep(EN_LOW_HOLD);
+    step(ControlLines::DOWNLOAD, "release EN with IO0 low")?;
+    std::thread::sleep(IO0_LOW_HOLD);
+    step(ControlLines::IDLE, "release IO0")?;
+    Ok(())
 }
 
 /// Pulse `EN` low and release it, leaving `IO0` high so the chip boots the
@@ -1211,6 +1320,55 @@ mod tests {
         }
     }
 
+    /// Into the downloader the esptool way: `EN` low with `IO0` high, then `EN`
+    /// released while `IO0` is low, then both released.
+    #[test]
+    fn the_download_sequence_releases_en_with_io0_low() {
+        let r = Recorder::new();
+        download_lines_sequence(&r, "esp32").expect("recorder");
+        assert_eq!(r.seen(), vec![ControlLines::IDLE, ControlLines::RESET, ControlLines::DOWNLOAD, ControlLines::IDLE]);
+    }
+
+    /// A parked board shows it: the ROM's own line, quoted back.
+    #[test]
+    fn a_park_lands_on_the_roms_waiting_line() {
+        let rom = "ESP-ROM:esp32s3-20210327\nboot:0x23 (DOWNLOAD(USB/UART0))\nwaiting for download\n";
+        let mut l = Listener::new(Scripted::new(&[rom]));
+        assert_eq!(landed("b", &mut l, Lands::RomLoader, None, SHORT).as_deref(), Ok("waiting for download"));
+    }
+
+    /// A board that booted its firmware instead was not parked, whatever the
+    /// tool's exit status said, and the error says what it printed.
+    #[test]
+    fn a_park_that_boots_the_firmware_fails_quoting_it() {
+        let mut l = Listener::new(Scripted::new(&[&boot("")]));
+        let e = landed("b", &mut l, Lands::RomLoader, None, SHORT).expect_err("not parked");
+        assert!(e.contains("not parked") && e.contains("identity: display"), "{e}");
+    }
+
+    #[test]
+    fn a_release_lands_on_the_identity() {
+        let mut l = Listener::new(Scripted::new(&[&boot("")]));
+        let got = landed("b", &mut l, Lands::Firmware, Some(BANNER), SHORT).expect("released");
+        assert!(got.contains("display"), "{got}");
+    }
+
+    /// An image without an identity is released when its banner shows.
+    #[test]
+    fn a_release_without_identity_lands_on_the_banner() {
+        let mut l = Listener::new(Scripted::new(&[&boot_without_identity("")]));
+        assert!(landed("b", &mut l, Lands::Firmware, Some(BANNER), SHORT).is_ok());
+    }
+
+    /// Silence after a release is no evidence of firmware: still in the ROM,
+    /// or an image that says nothing. Either way, not released.
+    #[test]
+    fn a_silent_release_fails() {
+        let mut l = Listener::new(Scripted::new(&["waiting for download\n"]));
+        let e = landed("b", &mut l, Lands::Firmware, None, SHORT).expect_err("silent");
+        assert!(e.contains("not released") && e.contains("needs a banner"), "{e}");
+    }
+
     /// A board with no probe still gets a real reset: `EN` goes low and comes
     /// back up, from a known-idle start.
     #[test]
@@ -1411,18 +1569,13 @@ mod tests {
 pub(crate) mod ontarget {
     use std::time::Duration;
 
-    use super::{
-        Board, Capture, IDENTITY_BUDGET, Lands, RETURN_BUDGET, Reset, barrier, no_holes, park, read_identity,
-        reset_attached,
-    };
+    use super::{Board, Capture, IDENTITY_BUDGET, Lands, RETURN_BUDGET, no_holes, park, read_identity, reset_attached};
     use crate::{
         flash::FlashConfig,
         listen::Listener,
         serial::{self, DrainedSource},
     };
 
-    /// What an ESP32-S3's ROM downloader prints once it is listening.
-    const ROM_WAITING: &str = "waiting for download";
     /// A healthy open takes milliseconds; the wedge cost five seconds.
     const OPENS_WITHIN: Duration = Duration::from_secs(1);
     /// How long a parked board is watched for the identity it must not print.
@@ -1574,19 +1727,6 @@ pub(crate) mod ontarget {
         }
         assert_eq!(chatty, 0, "{chatty} of {n} resets could not be isolated — a wait may match the PREVIOUS boot");
     }
-    /// Park or release with the capture attached: a probe leaves the port alone,
-    /// espflash needs it, so the listener lets go for that route only.
-    fn land(board: &Board, l: &mut Listener<DrainedSource>, lands: Lands) -> Result<(), String> {
-        let _ = barrier(l);
-        if matches!(board.reset, Reset::ProbeRs { .. }) {
-            return park(board, lands);
-        }
-        l.across_reset(|| {
-            park(board, lands)?;
-            serial::open_when_back(&board.port, board.baud, RETURN_BUDGET)
-        })
-    }
-
     /// A parked board runs its ROM downloader until it is released.
     ///
     /// The release is the observer for the park: only a board whose firmware was
@@ -1603,18 +1743,12 @@ pub(crate) mod ontarget {
         let alive = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port");
         assert!(matches!(alive, Capture::Identified(_)), "the board does not identify itself: {alive:?}");
 
-        land(&board, &mut l, Lands::RomLoader).expect("park");
+        let rom = park(&board, &mut l, Lands::RomLoader, banner.as_deref()).expect("park");
         let parked = read_identity(&mut l, banner.as_deref(), PARKED_FOR).expect("the port, parked");
-        assert!(!matches!(parked, Capture::Identified(_)), "a parked board started its firmware: {parked:?}");
-        // Over a probe the port stays open, so the ROM's own line is on record.
-        if matches!(board.reset, Reset::ProbeRs { .. }) {
-            let said = String::from_utf8_lossy(l.bytes()).into_owned();
-            assert!(said.contains(ROM_WAITING), "the ROM downloader did not announce itself: {said:?}");
-        }
+        assert!(!matches!(parked, Capture::Identified(_)), "parked ({rom}), but it started its firmware: {parked:?}");
 
-        land(&board, &mut l, Lands::Firmware).expect("release");
-        let released = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port, released");
-        assert!(matches!(released, Capture::Identified(_)), "a released board did not identify itself: {released:?}");
+        let back = park(&board, &mut l, Lands::Firmware, banner.as_deref()).expect("release");
+        assert!(back.contains("identity:"), "a released board did not identify itself: {back}");
     }
     /// The port opens at once after a reset, whatever tool made it.
     ///
