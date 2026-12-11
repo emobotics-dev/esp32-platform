@@ -34,10 +34,15 @@ jobs:
     container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     strategy:
       matrix:
-        target: [xtensa-esp32s3-none-elf, riscv32imafc-unknown-none-elf]
+        include:
+          - { chip: esp32, target: xtensa-esp32-none-elf }
+          - { chip: esp32s3, target: xtensa-esp32s3-none-elf }
+          - { chip: esp32s31, target: riscv32imafc-unknown-none-elf }
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings
+      # A dependency's lints are not reported, so the firmware's build does not lint this.
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features identity,${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
 
   firmware:
     name: Firmware (${{ matrix.chip }})

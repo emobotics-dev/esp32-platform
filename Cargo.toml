@@ -8,13 +8,22 @@ publish = false
 description = "What every ESP32 application needs beside its board (no_std): the crashes a board survived"
 
 [workspace]
-members = ["hil"]
+members = ["build", "hil"]
 exclude = ["firmware"]
+
+[features]
+# The application descriptor and the identity line (`identity`), for one chip.
+identity = ["dep:esp-bootloader-esp-idf"]
+esp32 = ["esp-bootloader-esp-idf?/esp32"]
+esp32s3 = ["esp-bootloader-esp-idf?/esp32s3"]
+esp32s31 = ["esp-bootloader-esp-idf?/esp32s31"]
 
 [dependencies]
 # `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
 atomic-waker = { version = "1.1.2", default-features = false }
 embassy-sync = "0.8"
+# The crates.io release, so it unifies with the one the application's esp-hal patch provides.
+esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
 heapless = "0.9"
 log = "0.4"
 

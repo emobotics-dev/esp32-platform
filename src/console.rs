@@ -6,7 +6,8 @@
 
 /// Line prefixes and suffixes a harness keys on.
 pub mod markers {
-    /// Begins the line a firmware names its image by, the first of a boot.
+    /// Begins the line a firmware names its image by, the first of a boot:
+    /// [`crate::identity::Line`].
     pub const IDENTITY: &str = "identity:";
 
     /// Begins the mark of a ring overrun, written past the ring; ` <n>B]` follows.

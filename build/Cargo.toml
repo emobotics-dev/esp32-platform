@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "esp32-platform-build"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The build mark esp32_platform::app_desc! puts in an image, from an application's build script"
+
+[dependencies]
+# Finds the repository's real `.git` and emits the `rerun-if-changed` paths a
+# hand-rolled reader gets wrong for any crate below the repository root.
+vergen-gitcl = { version = "10.1.0", features = ["emit_and_set"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+warnings = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
