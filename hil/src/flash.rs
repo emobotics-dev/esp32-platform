@@ -38,19 +38,9 @@ use crate::{
     wait,
 };
 
-/// The identity an image file *should* produce once it is on a board.
-///
-/// Carries **both** descriptor name fields, because what the board prints as
-/// its "mark" depends on how the firmware was built, and an ELF cannot tell
-/// which from one field alone:
-///
-/// - with `m5stack-core`'s `identity` feature, the mark is the descriptor's
-///   `version` (the git build mark) and `version=` carries the crate version;
-/// - without it, the mark is the descriptor's `project_name` (the binary name)
-///   and `version=` carries the descriptor's `version`.
-///
-/// Both shapes are checked explicitly rather than guessed at — see
-/// [`ExpectedImage::matched_by`].
+/// The identity an image file *should* produce once it is on a board: the
+/// descriptor's two name fields, which `esp32_platform::identity::Line` prints
+/// as they are, and the hash of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedImage {
     /// The descriptor's `version` field.
@@ -65,10 +55,7 @@ pub struct ExpectedImage {
 impl ExpectedImage {
     /// Does `have` describe this image?
     ///
-    /// Both descriptor fields must agree: `project_name` and `version`. One
-    /// shape since §13.8 -- before that an `identity` build printed
-    /// `<pkg>/<bin>/<mark>` where a plain build printed its binary name, so
-    /// this had to accept either and could not tell the two apart.
+    /// Both descriptor fields must agree: `project_name` and `version`.
     ///
     /// # The hash is compared only when the board reports one
     ///
@@ -79,52 +66,26 @@ impl ExpectedImage {
     /// computes `sha256` over the ELF *file* — two different things that can
     /// never be equal. Comparing them unconditionally failed every
     /// verification with "flash did not take" on an image that had just been
-    /// written correctly (`m5stack-core#68`; hit independently on ESP32 and
-    /// ESP32-S3).
+    /// written correctly (hit independently on ESP32 and ESP32-S3).
     ///
     /// So an all-zero reported hash means *the board has no content hash to
     /// offer*, and the comparison rests on the mark. A **nonzero** hash is
     /// still compared, so this re-tightens by itself if `espflash` starts
     /// patching the field again — no code change needed, and no version sniff.
     ///
-    /// State the cost plainly, and **for both shapes `matched_by` accepts, not
-    /// just one**: while the field stays zero, the gate cannot see two
-    /// different builds sharing the same mark.
-    ///
-    /// For an `identity` build that gap is narrow — the mark carries
-    /// pkg/bin/feature-arm/commit and a `+` for an uncommitted tree, so only
-    /// two builds of the *same commit with the same dirty state* are
-    /// indistinguishable. For a **plain** build the mark is just the binary
-    /// name and `version=` is the crate's own `Cargo.toml` version, neither of
-    /// which moves with a source edit that leaves the version string
-    /// unbumped — the ordinary case in development. So a plain build's gap is
-    /// wide: any two builds sharing a binary name and version string match,
-    /// with nothing left to tell them apart. Reason enough that it is not
-    /// nothing, and it is why this is a bug against `espflash` rather than a
-    /// design choice here.
+    /// The cost, while the field stays zero: two builds of the same commit with
+    /// the same dirty state share a mark, and the gate cannot tell them apart.
     #[must_use]
     pub fn matched_by(&self, have: &Identity) -> bool {
         if !have.hash_is_unpatched() && have.sha256_prefix != self.sha256_prefix {
             return false;
         }
-        // One shape for both firmware variants since §13.8: the first token is
-        // always `project_name` and `version=` is always the descriptor's
-        // version field, whether that holds a git mark or a crate version.
-        // Before that this had to accept either shape, which meant an
-        // `identity` board and a plain board could not be told apart here.
         have.project_name == self.project_name && have.version == self.version
     }
 }
 
 impl core::fmt::Display for ExpectedImage {
-    /// **Labelled, deliberately not mirroring** what a board prints.
-    ///
-    /// Boards emit one shape since §13.8, so this could now mirror it. The
-    /// labels stay because this line is what a person reads to judge whether a
-    /// write was warranted, and `display version=a30fbf+` does not say which
-    /// half is which -- the version field holds a git mark on an `identity`
-    /// build and a crate version otherwise, and both look like the other at a
-    /// glance. Naming the fields costs nothing and removes the guess.
+    /// Every field labelled, so a person judging a write sees which one differs.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "project_name={} version={} app_elf_sha256={}", self.project_name, self.version, self.sha256_prefix)
     }
@@ -418,11 +379,67 @@ pub fn ensure_image(
             Some("the board never reached the application — a bad or erased image".to_string())
         }
         (Capture::NoIdentity, ..) => Some("the board booted but printed no identity".to_string()),
+        (Capture::Unreadable(line), ..) => Some(identity::unreadable(line)),
         (Capture::Identified(have), ..) if !want.matched_by(have) => Some(format!("board has {have}, image is {want}")),
         (Capture::Identified(have), ..) => return Ok(Ensured::AlreadyCurrent(have.clone())),
     };
     let why = why.unwrap_or_else(|| "unknown".to_string());
 
+    write(l, board, cfg, elf)?;
+
+    // Verify the write TOOK. A flash that reported success and left the board
+    // running something else must not pass silently — that is the failure a
+    // stamp file can never detect, and the whole reason for asking the board.
+    //
+    // Re-capture on a hole rather than failing. This capture is the one MOST
+    // likely to be holed of any we take: the ring overran in the gap the flash
+    // we just performed created. Failing here is what sent the caller round to
+    // flash again, and the next flash opened the next gap — a loop that
+    // oscillated across both boards for four consecutive runs without ever
+    // converging, spending a flash cycle each lap.
+    let (capture, hole) =
+        board::read_identity_past_holes(board, l, banner, board::IDENTITY_BUDGET, VERIFY_TRIES, |_, _| {})?;
+    board::hole_result("after flashing", hole.as_deref())?;
+    match capture {
+        Capture::Identified(now) if want.matched_by(&now) => {
+            // Only now: a freshly written image that panics on boot is a bad
+            // image, and reporting the flash as a success would send the next
+            // reader looking at the test instead of at the firmware.
+            board::no_panic(l, "after flashing")?;
+            Ok(Ensured::Flashed { why, now })
+        }
+        Capture::Identified(now) => Err(format!(
+            "flash did not take: board reports {now}, image is {want}.\n\
+             If the marks agree and only the hash differs, `espflash`'s app_elf_sha256 is not \
+             sha256 of the ELF file, and this guard's comparison is unsound — do not paper over it."
+        )),
+        Capture::Unreadable(line) => Err(format!(
+            "board {} after flashing {}: {}.\n{}",
+            board.id,
+            elf.display(),
+            identity::unreadable(&line),
+            identity::PRODUCER
+        )),
+        Capture::NoIdentity | Capture::NoApplication => {
+            // A panic here says WHY the board did not name itself, which is
+            // far more useful than "the image may be bad".
+            board::no_panic(l, "after flashing")?;
+            Err(format!(
+                "board {} did not name itself after flashing {} — the image may be bad",
+                board.id,
+                elf.display()
+            ))
+        }
+    }
+}
+
+/// Write `elf` whatever the board runs, then reset it with `l` attached, so the
+/// boot of the new image is observable.
+///
+/// # Errors
+/// If the board does not come back to be written, the write fails, or the port
+/// does not return after it.
+pub fn write(l: &mut Listener<DrainedSource>, board: &Board, cfg: &FlashConfig, elf: &Path) -> Result<(), String> {
     // The port must be released for espflash, which opens it exclusively.
     let (b, e) = (board.clone(), elf.to_path_buf());
     let cfg = cfg.clone();
@@ -459,50 +476,10 @@ pub fn ensure_image(
     })?;
 
     // Now attached, so this boot IS observable — the same ordering the first
-    // read relies on. Verifying through a reset we caused while listening is
-    // what makes "the flash took" a fact rather than espflash's opinion.
-    // Isolation is deliberately not propagated here: the verification below
-    // compares the content hash, so a stale identity from the pre-flash boot
-    // cannot pass as the new image — it fails as "flash did not take", loudly.
+    // read relies on. Isolation is not propagated: a caller that verifies
+    // compares the content hash, which a stale pre-write boot cannot pass.
     let _ = board::reset_attached(board, l)?;
-
-    // Verify the write TOOK. A flash that reported success and left the board
-    // running something else must not pass silently — that is the failure a
-    // stamp file can never detect, and the whole reason for asking the board.
-    //
-    // Re-capture on a hole rather than failing. This capture is the one MOST
-    // likely to be holed of any we take: the ring overran in the gap the flash
-    // we just performed created. Failing here is what sent the caller round to
-    // flash again, and the next flash opened the next gap — a loop that
-    // oscillated across both boards for four consecutive runs without ever
-    // converging, spending a flash cycle each lap.
-    let (capture, hole) =
-        board::read_identity_past_holes(board, l, banner, board::IDENTITY_BUDGET, VERIFY_TRIES, |_, _| {})?;
-    board::hole_result("after flashing", hole.as_deref())?;
-    match capture {
-        Capture::Identified(now) if want.matched_by(&now) => {
-            // Only now: a freshly written image that panics on boot is a bad
-            // image, and reporting the flash as a success would send the next
-            // reader looking at the test instead of at the firmware.
-            board::no_panic(l, "after flashing")?;
-            Ok(Ensured::Flashed { why, now })
-        }
-        Capture::Identified(now) => Err(format!(
-            "flash did not take: board reports {now}, image is {want}.\n\
-             If the marks agree and only the hash differs, `espflash`'s app_elf_sha256 is not \
-             sha256 of the ELF file, and this guard's comparison is unsound — do not paper over it."
-        )),
-        Capture::NoIdentity | Capture::NoApplication => {
-            // A panic here says WHY the board did not name itself, which is
-            // far more useful than "the image may be bad".
-            board::no_panic(l, "after flashing")?;
-            Err(format!(
-                "board {} did not name itself after flashing {} — the image may be bad",
-                board.id,
-                elf.display()
-            ))
-        }
-    }
+    Ok(())
 }
 
 /// A bounded wait for an arbitrary substring, for callers gating on bring-up.
@@ -530,8 +507,7 @@ mod tests {
         Identity { project_name: project_name.into(), version: version.into(), sha256_prefix: sha.into() }
     }
 
-    /// An `identity`-feature build: the descriptor's version field holds the
-    /// git build mark, and `project_name` is the binary name.
+    /// A build's descriptor: the build mark as its version, the binary as its name.
     fn want_identity() -> ExpectedImage {
         ExpectedImage {
             version: "a30fbf+".into(),
@@ -540,74 +516,80 @@ mod tests {
         }
     }
 
-    /// A plain build: the descriptor's version field is the crate version.
-    /// Captured from a real CoreS3 boot line —
-    /// `identity: display version=0.1.0 app_elf_sha256=515d5577fa8e`.
-    fn want_plain() -> ExpectedImage {
-        ExpectedImage { version: "0.1.0".into(), project_name: "display".into(), sha256_prefix: "515d5577fa8e".into() }
-    }
-
     #[test]
-    fn an_identity_build_matches_on_its_name_and_mark() {
+    fn a_build_matches_on_its_name_and_mark() {
         assert!(want_identity().matched_by(&ident("display", "a30fbf+", "d862a888b3f7")));
     }
 
-    /// THE case that failed on real hardware, twice, on two different chips
-    /// (`m5stack-core#68`). `espflash` 4.x leaves `app_elf_sha256` as zeros in
-    /// the image it writes, so the board reports zeros truthfully while this
-    /// side computes `sha256` of the ELF file. Compared unconditionally, that
-    /// is a guaranteed mismatch: every verification said "flash did not take"
-    /// about an image that had just been written correctly.
+    /// oxicharge's `evcc` on a Korvo-1: its descriptor read out of the ELF,
+    /// against the line the platform prints for that same build.
+    #[test]
+    fn the_line_the_platform_prints_matches_the_descriptor_of_its_build() {
+        let want = ExpectedImage {
+            version: "oxichg/evcc/c2/9763b272+".into(),
+            project_name: "evcc".into(),
+            sha256_prefix: "2f35ee4b0e2b".into(),
+        };
+        let sha = [0x2f, 0x35, 0xee, 0x4b, 0x0e, 0x2b].into_iter().chain([0; 26]).collect::<Vec<u8>>();
+        let line = esp32_platform::identity::Line {
+            project_name: "evcc",
+            version: "oxichg/evcc/c2/9763b272+",
+            app_elf_sha256: sha.as_slice().try_into().expect("32 bytes"),
+        };
+        let have = identity::from_line(&format!("INFO: {line}")).expect("the platform's line parses");
+        assert!(want.matched_by(&have), "board {have}, image {want}");
+    }
+
+    /// Captured on an ESP32-S3 running `firmware/`, against that image's
+    /// descriptor bytes and the `sha256sum` of its ELF.
+    #[test]
+    fn a_captured_line_matches_the_descriptor_of_its_image() {
+        const CAPTURED: &str =
+            "identity: esp32-platform-fw version=platform-fw/32s3/064424d9+ app_elf_sha256=e24b479a311a";
+        const ELF_SHA256_PREFIX: &str = "e24b479a311a";
+        let desc = identity::from_elf(include_bytes!("../../fixtures/appdesc-esp32s3.bin")).expect("a descriptor");
+        let want = ExpectedImage {
+            version: desc.version,
+            project_name: desc.project_name,
+            sha256_prefix: ELF_SHA256_PREFIX.into(),
+        };
+        let have = identity::from_line(CAPTURED).expect("the captured line parses");
+        assert!(want.matched_by(&have), "board {have}, image {want}");
+    }
+
+    /// A writer that did not patch `app_elf_sha256` leaves zeros on the board,
+    /// while this side hashes the ELF file: compared, that never matches.
     #[test]
     fn a_board_reporting_no_hash_matches_on_the_mark_alone() {
         assert!(want_identity().matched_by(&ident("display", "a30fbf+", "000000000000")));
-        assert!(want_plain().matched_by(&ident("display", "0.1.0", "000000000000")));
     }
 
-    /// The mark still has to agree. A zero hash relaxes the hash check only —
-    /// it must not turn into "anything matches".
+    /// A zero hash relaxes the hash check only, never the mark.
     #[test]
     fn a_zero_hash_does_not_excuse_a_wrong_mark() {
         assert!(!want_identity().matched_by(&ident("display", "deadbee+", "000000000000")));
     }
 
-    /// If `espflash` ever populates the field again, the check tightens by
-    /// itself — a nonzero hash that disagrees is still a mismatch.
     #[test]
     fn a_nonzero_hash_is_still_compared() {
         assert!(!want_identity().matched_by(&ident("display", "a30fbf+", "ffffffffffff")));
     }
 
-    /// THE case that failed on real hardware. Without the `identity` feature
-    /// the board prints its BINARY NAME as the mark and the descriptor's
-    /// version as `version=` — so a comparison that only ever looked at the
-    /// descriptor's version field saw `display` vs `0.1.0`, declared a
-    /// mismatch, and reflashed a board that was already correct. Every
-    /// time.
-    #[test]
-    fn a_plain_build_matches_on_the_binary_name_and_version() {
-        assert!(want_plain().matched_by(&ident("display", "0.1.0", "515d5577fa8e")));
-    }
-
     /// THE case the hash exists for: same names, different uncommitted edits.
     #[test]
     fn one_mark_with_two_contents_does_not_match() {
-        assert!(!want_identity().matched_by(&ident("demos/display/a30fbf+", "0.1.0", "0102030405ff")));
-        assert!(!want_plain().matched_by(&ident("display", "0.1.0", "0102030405ff")));
+        assert!(!want_identity().matched_by(&ident("display", "a30fbf+", "0102030405ff")));
     }
 
-    /// The hash alone must not carry a match — it does not say which program.
+    /// The hash alone must not carry a match: it does not say which program.
+    #[test]
+    fn one_content_with_two_names_does_not_match() {
+        assert!(!want_identity().matched_by(&ident("lvgl", "a30fbf+", "d862a888b3f7")));
+    }
+
     #[test]
     fn one_content_with_two_marks_does_not_match() {
-        assert!(!want_identity().matched_by(&ident("lvgl", "a30fbf+", "d862a888b3f7")));
-        assert!(!want_plain().matched_by(&ident("lvgl", "0.1.0", "515d5577fa8e")));
-    }
-
-    /// `version=` is checked as well as the name, so a match pins both
-    /// descriptor fields rather than just the binary name.
-    #[test]
-    fn a_plain_build_with_the_wrong_version_does_not_match() {
-        assert!(!want_plain().matched_by(&ident("display", "0.2.0", "515d5577fa8e")));
+        assert!(!want_identity().matched_by(&ident("display", "b41fcf+", "d862a888b3f7")));
     }
 
     #[test]

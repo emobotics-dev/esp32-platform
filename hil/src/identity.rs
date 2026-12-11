@@ -2,6 +2,10 @@
 //! What image is on this chip: the firmware's identity, from a console line or
 //! from an ELF.
 //!
+//! The console line has one producer, `esp32_platform::identity::Line`:
+//! `identity: <project_name> version=<version> app_elf_sha256=<hex>`, both names
+//! the descriptor's own fields. [`from_line`] reads exactly that shape.
+//!
 //! Boundary: **turning bytes into an identity.** Getting those bytes off a
 //! board fails that sentence, and so does deciding what to do when two
 //! identities differ ([`crate::flash`]).
@@ -33,11 +37,7 @@ use core::fmt;
 
 /// The console marker the firmware prints its identity behind.
 ///
-/// Re-exported from [`crate::markers`], the single declaration site every
-/// marker constant lives in — kept under its historical name here since so
-/// much of this crate already reads `identity::MARKER`. The pairing with what
-/// the BSP actually emits is asserted by
-/// `tests::the_marker_matches_what_the_bsp_emits` against a captured line.
+/// `esp32_platform`'s marker, under the name this crate reads it by.
 pub use crate::markers::IDENTITY as MARKER;
 
 /// The key introducing the crate version on the identity line.
@@ -52,14 +52,10 @@ const SHA_KEY: &str = "app_elf_sha256=";
 /// guard blind to exactly the case the hash was added for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    /// The descriptor's `project_name` field — `CARGO_BIN_NAME`, the first
-    /// token of the line. One shape for both firmware variants since §13.8;
-    /// before that an `identity` build put `<pkg>/<bin>/<mark>` here instead
-    /// and the harness had to guess which shape it was reading.
+    /// The descriptor's `project_name` field: `CARGO_BIN_NAME`, the first
+    /// token of the line.
     pub project_name: String,
-    /// The descriptor's `version` field: the git build mark under the BSP's
-    /// `identity` feature, the crate's own version without it. Either way,
-    /// what this build *is*.
+    /// The descriptor's `version` field: the build mark.
     pub version: String,
     /// The leading hex of `app_elf_sha256`, lower-case, exactly as the board
     /// printed it. Compared on this prefix — see [`Identity::hash_prefix_len`].
@@ -87,7 +83,7 @@ impl Identity {
     /// Not a constant of this crate: the board decides how much it prints, and
     /// the ELF side truncates to match rather than the other way round. Reading
     /// it off the captured value is what keeps the two sides comparable if
-    /// `m5stack-core` ever prints more or fewer.
+    /// the platform ever prints more or fewer.
     #[must_use]
     pub fn hash_prefix_len(&self) -> usize {
         self.sha256_prefix.len()
@@ -105,7 +101,10 @@ impl fmt::Display for Identity {
 /// Read an [`Identity`] out of one console line.
 ///
 /// Returns `None` unless **every** part is present: the marker, a project
-/// name, a version and a hash. A partial identity is deliberately not
+/// name, a version and a hash. A first token holding `/` is a build mark, not a
+/// binary's name: the shape the BSPs printed before the platform owned the line,
+/// with the crate's version where the mark belongs. Reading it would compare the
+/// wrong fields and rewrite a board that already runs the image. A partial identity is deliberately not
 /// half-trusted — firmware that named itself but not comparably (no hash) must
 /// count as unidentified, or accepting it silently restores the blindness to
 /// uncommitted edits that the hash exists to remove.
@@ -118,7 +117,7 @@ pub fn from_line(line: &str) -> Option<Identity> {
     // `project_name` is the first whitespace-delimited token. It cannot
     // contain a space: it is `CARGO_BIN_NAME` in a fixed-width C field.
     let project_name = body.split_whitespace().next()?;
-    if project_name.is_empty() || project_name.starts_with(VERSION_KEY) {
+    if project_name.is_empty() || project_name.starts_with(VERSION_KEY) || project_name.contains('/') {
         return None;
     }
     let version = value_after(body, VERSION_KEY)?;
@@ -132,6 +131,16 @@ pub fn from_line(line: &str) -> Option<Identity> {
         sha256_prefix: sha.to_ascii_lowercase(),
     })
 }
+
+/// Why a line behind [`MARKER`] is not an identity.
+#[must_use]
+pub fn unreadable(line: &str) -> String {
+    format!("it names itself as `{}`, not in the line `esp32_platform::identity` prints", line.trim())
+}
+
+/// What produces an identity this harness reads.
+pub const PRODUCER: &str =
+    "Build the image with `esp32_platform::app_desc!` and print `esp32_platform::identity::line()`.";
 
 /// The whitespace-delimited value introduced by `key`, or `None` if absent or
 /// empty. Position-independent, so a field added to the middle of the line does
@@ -279,45 +288,52 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
 
-    /// A real line, captured from a CoreS3 running the `display` demo —
-    /// **before §13.8**, when an `identity` build put `<pkg>/<bin>/<mark>` in
-    /// the version field. Kept because captured output is worth more than an
-    /// invented sample (one invented to match the parser proves only that the
-    /// parser matches itself), and because old captures still get read.
-    const LEGACY: &str = "[00000.276 INFO ] identity: demos/display/a30fbf+ version=0.1.0 \
-app_elf_sha256=d862a888b3f7";
-
-    /// The shape every board emits since §13.8: `project_name`, then the
-    /// descriptor's version field, which holds the git mark on an `identity`
-    /// build and the crate version otherwise.
-    ///
-    /// **Constructed from `app_desc!`'s expansion, not captured** — no board
-    /// has run this firmware yet. Replace it with a real capture at the first
-    /// HIL run on a §13.8 image; that is the point of the constant above.
-    const REAL: &str = "[00000.276 INFO ] identity: display version=a30fbf+ \
-app_elf_sha256=d862a888b3f7";
-
-    #[test]
-    fn every_part_of_a_real_line_is_read() {
-        let id = from_line(REAL).expect("the line must parse");
-        assert_eq!(id.project_name, "display");
-        assert_eq!(id.version, "a30fbf+");
-        assert_eq!(id.sha256_prefix, "d862a888b3f7");
-        assert_eq!(id.hash_prefix_len(), 12);
+    /// The line `esp32_platform::identity::Line` renders, with a console prefix.
+    fn platform_line(project_name: &str, version: &str, sha: [u8; 32]) -> String {
+        let line = esp32_platform::identity::Line { project_name, version, app_elf_sha256: &sha };
+        format!("[00000.753 INFO ] {line}")
     }
 
-    /// A captured line carries the marker.
+    fn sha_starting(prefix: &[u8]) -> [u8; 32] {
+        let mut sha = [0u8; 32];
+        sha[..prefix.len()].copy_from_slice(prefix);
+        sha
+    }
+
+    const SHA: [u8; 6] = [0xd8, 0x62, 0xa8, 0x88, 0xb3, 0xf7];
+
+    /// What the platform prints, the harness reads, field for field.
     #[test]
-    fn the_marker_matches_what_the_bsp_emits() {
-        assert!(REAL.contains(MARKER), "the BSP's marker must appear in real output: {REAL}");
+    fn the_platform_line_is_read_field_for_field() {
+        let line = platform_line("evcc", "oxichg/evcc/c2/9763b272+", sha_starting(&SHA));
+        let id = from_line(&line).expect("the platform's own line must parse");
+        assert_eq!(id.project_name, "evcc");
+        assert_eq!(id.version, "oxichg/evcc/c2/9763b272+");
+        assert_eq!(id.sha256_prefix, "d862a888b3f7");
+    }
+
+    /// The BSPs' lines, captured on the rig from oxicharge's `evcc`: the mark
+    /// first, the crate version behind `version=`. Read as fields they would
+    /// compare the mark with the binary's name, so they are not an identity.
+    #[test]
+    fn a_bsp_era_line_is_not_an_identity() {
+        for line in [
+            "INFO: identity: oxichg/evcc/c2/9763b272+ version=0.3.0 app_elf_sha256=2f35ee4b0e2b",
+            "[00000.753 INFO ] identity: oxichg/evcc/c/9763b272+ version=0.3.0 app_elf_sha256=dc406b8e2730",
+            "[00000.276 INFO ] identity: demos/display/a30fbf+ version=0.1.0 app_elf_sha256=d862a888b3f7",
+        ] {
+            assert_eq!(from_line(line), None, "{line}");
+            assert!(unreadable(line).contains(line), "must quote the line");
+        }
     }
 
     /// The console prefix is optional — the same line parses from a capture
     /// that has been stripped of timestamps.
     #[test]
     fn the_console_prefix_is_optional() {
-        let bare = REAL.split_once("] ").expect("sample has a prefix").1;
-        assert_eq!(from_line(bare), from_line(REAL));
+        let real = platform_line("display", "a30fbf+", sha_starting(&SHA));
+        let bare = real.split_once("] ").expect("sample has a prefix").1;
+        assert_eq!(from_line(bare), from_line(&real));
     }
 
     /// Half an identity must not count as one. Firmware that printed a mark but
@@ -325,7 +341,7 @@ app_elf_sha256=d862a888b3f7";
     /// would silently restore blindness to uncommitted edits.
     #[test]
     fn a_mark_without_a_hash_is_not_an_identity() {
-        assert_eq!(from_line("identity: demos/display/a30fbf+ version=0.1.0"), None);
+        assert_eq!(from_line("identity: display version=a30fbf+"), None);
     }
 
     #[test]
@@ -337,7 +353,7 @@ app_elf_sha256=d862a888b3f7";
     /// A non-hex hash is a corrupted capture, not a value to compare against.
     #[test]
     fn a_non_hex_hash_is_refused() {
-        let bad = REAL.replace("d862a888b3f7", "not-a-hash!!");
+        let bad = platform_line("display", "a30fbf+", sha_starting(&SHA)).replace("d862a888b3f7", "not-a-hash!!");
         assert_eq!(from_line(&bad), None);
     }
 
@@ -347,39 +363,26 @@ app_elf_sha256=d862a888b3f7";
     /// must not compare equal.
     #[test]
     fn identity_distinguishes_two_builds_from_one_dirty_commit() {
-        let a = from_line(REAL).expect("parses");
-        let b = from_line(&REAL.replace("d862a888b3f7", "0102030405ff")).expect("parses");
+        let a = from_line(&platform_line("display", "a30fbf+", sha_starting(&SHA))).expect("parses");
+        let b = from_line(&platform_line("display", "a30fbf+", sha_starting(&[1, 2, 3, 4, 5, 0xff]))).expect("parses");
         assert_ne!(a, b);
         assert_eq!(a.project_name, b.project_name);
         assert_eq!(a.version, b.version, "name and version are identical — that is the point");
     }
 
-    /// …and two binaries at one commit must still be distinguishable. Since
-    /// §13.8 that falls to `project_name`, which is a field of its own rather
-    /// than a segment inside the version string.
+    /// …and two binaries at one commit must still be distinguishable, by
+    /// `project_name`.
     #[test]
     fn the_project_name_distinguishes_two_binaries_at_one_commit() {
-        let one = from_line(&REAL.replace("identity: display", "identity: lvgl")).expect("parses");
-        let two = from_line(REAL).expect("parses");
+        let one = from_line(&platform_line("lvgl", "a30fbf+", sha_starting(&SHA))).expect("parses");
+        let two = from_line(&platform_line("display", "a30fbf+", sha_starting(&SHA))).expect("parses");
         assert_ne!(one.project_name, two.project_name);
         assert_eq!(one.version, two.version, "same commit, so the mark is the same");
     }
 
-    /// A capture taken before §13.8 still parses. Logs outlive firmware, and a
-    /// harness that choked on last month's capture would be useless for triage.
-    /// The first token is read positionally, so the old joined form lands in
-    /// `project_name` -- readable, just not split into its parts.
-    #[test]
-    fn a_pre_13_8_capture_still_parses() {
-        let id = from_line(LEGACY).expect("an old capture must still parse");
-        assert_eq!(id.project_name, "demos/display/a30fbf+");
-        assert_eq!(id.version, "0.1.0");
-        assert_eq!(id.sha256_prefix, "d862a888b3f7");
-    }
-
     #[test]
     fn display_round_trips_through_the_parser() {
-        let id = from_line(REAL).expect("parses");
+        let id = from_line(&platform_line("display", "a30fbf+", sha_starting(&SHA))).expect("parses");
         let rendered = format!("{MARKER} {id}");
         assert_eq!(from_line(&rendered).expect("re-parses"), id);
     }
@@ -480,7 +483,7 @@ app_elf_sha256=d862a888b3f7";
     }
 
     /// The board side of the same fact. `espflash` 4.x never patches the
-    /// field, so this is what every real board reports (`m5stack-core#68`).
+    /// field, so this is what a board reports when its writer did not patch it.
     #[test]
     fn a_board_hash_of_all_zeros_is_unpatched() {
         let id = Identity { project_name: "m".into(), version: "0.1.0".into(), sha256_prefix: "000000000000".into() };

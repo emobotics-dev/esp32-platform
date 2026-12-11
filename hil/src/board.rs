@@ -600,6 +600,9 @@ pub enum Capture {
     /// `app_desc!`, or one predating the identity line. A caller **may** act on
     /// this: flash it.
     NoIdentity,
+    /// The board printed an identity line, but not in the shape
+    /// `esp32_platform::identity::Line` prints. Carries the line.
+    Unreadable(String),
     /// The banner never appeared, so the board never reached the application. A
     /// caller may **not** treat this as "old image": nothing was observed, and
     /// a bad image, a board held in the bootloader and a broken capture all
@@ -644,7 +647,7 @@ pub fn read_identity<S: Source>(
     match l.wait_for_line_of(&[identity::MARKER, ROM_NO_IMAGE], budget) {
         // The ROM's own verdict: no wait, however long, produces an application.
         Outcome::Matched(line) if !line.contains(identity::MARKER) => Ok(Capture::NoApplication),
-        Outcome::Matched(line) => Ok(identity::from_line(&line).map_or(Capture::NoIdentity, Capture::Identified)),
+        Outcome::Matched(line) => Ok(identity::from_line(&line).map_or(Capture::Unreadable(line), Capture::Identified)),
         // No identity. A banner is what distinguishes "booted, but this image
         // cannot say what it is" from "never got as far as the application".
         Outcome::DeadlineExpired => match banner {
@@ -910,7 +913,7 @@ mod tests {
     }
 
     const SHORT: Duration = Duration::from_millis(150);
-    const BANNER: &str = "m5stack-core demo";
+    const BANNER: &str = "esp32-platform firmware";
     const ID_LINE: &str = "[00000.276 INFO ] identity: display version=a30fbf+ app_elf_sha256=d862a888b3f7\n";
 
     /// A real boot: `console::install` prints the identity, then the
@@ -995,15 +998,12 @@ mod tests {
         assert_eq!(read_identity(&mut l, Some(BANNER), SHORT), Ok(Capture::NoApplication));
     }
 
-    /// A half-parsed identity is not an identity — the rule
-    /// `identity::from_line` enforces, checked here through the capture
-    /// path that actually uses it.
+    /// A half-parsed identity is not an identity, and the line is kept to say so.
     #[test]
     fn a_line_missing_the_hash_does_not_count_as_identified() {
-        let mut l = Listener::new(Scripted::new(&[&boot_without_identity(
-            "[00000.276 INFO ] identity: demos/display/a30fbf+ version=0.1.0\n",
-        )]));
-        assert_eq!(read_identity(&mut l, Some(BANNER), SHORT), Ok(Capture::NoIdentity));
+        let line = "[00000.276 INFO ] identity: display version=a30fbf+";
+        let mut l = Listener::new(Scripted::new(&[&boot_without_identity(&format!("{line}\n"))]));
+        assert_eq!(read_identity(&mut l, Some(BANNER), SHORT), Ok(Capture::Unreadable(line.to_string())));
     }
 
     /// The ring overwrites the OLDEST bytes, so an overrun looks exactly like

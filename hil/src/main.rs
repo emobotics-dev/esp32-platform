@@ -35,6 +35,7 @@ use esp32_hil::{
     board::{self, Board, Capture},
     config::{Config, Purpose, admit},
     flash::{self, Ensured, FlashConfig},
+    identity,
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
     serial::DrainedSource,
@@ -239,7 +240,7 @@ impl FlashArgs {
         ArgGroup::new("action")
             .required(true)
             .multiple(true)
-            .args(["read_identity", "expect_image", "ensure_image", "await_boot", "capture"])
+            .args(["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture"])
     )
 )]
 struct Cli {
@@ -250,7 +251,7 @@ struct Cli {
     flash: FlashArgs,
 
     /// Print the identity the board reports at boot, then exit
-    #[arg(long, conflicts_with_all = ["expect_image", "ensure_image", "await_boot", "capture"])]
+    #[arg(long, conflicts_with_all = ["expect_image", "ensure_image", "write", "await_boot", "capture"])]
     read_identity: bool,
 
     /// Fail unless the board is already running this ELF
@@ -260,6 +261,11 @@ struct Cli {
     /// Write this ELF, but only if the board is not already running it
     #[arg(long, value_name = "ELF")]
     ensure_image: Option<PathBuf>,
+
+    /// Write this ELF whatever the board runs: for an image that prints no
+    /// esp32-platform identity, which --ensure-image could not verify
+    #[arg(long, value_name = "ELF", conflicts_with_all = ["expect_image", "ensure_image"])]
+    write: Option<PathBuf>,
 
     /// Wait for this substring once the image is settled
     #[arg(long, value_name = "SUB")]
@@ -486,6 +492,11 @@ fn run(cli: &Cli) -> Result<(), String> {
             }
         }
 
+        // Only what reports the identity stops here: --ensure-image writes over it.
+        if let (Capture::Unreadable(line), true) = (&capture, cli.read_identity || cli.expect_image.is_some()) {
+            return Err(format!("board {}: {}.\n{}", target.board.id, identity::unreadable(line), identity::PRODUCER));
+        }
+
         if cli.read_identity {
             let Capture::Identified(id) = &capture else {
                 return Err(format!(
@@ -537,6 +548,11 @@ fn run(cli: &Cli) -> Result<(), String> {
                 }
             }
         }
+    }
+
+    if let Some(elf) = &cli.write {
+        flash::write(&mut l, &target.board, &target.flash, elf)?;
+        println!("esp32-hil: wrote {}", elf.display());
     }
 
     if let Some(marker) = &cli.await_boot {
@@ -682,10 +698,24 @@ mod cli {
     /// `--read-identity` exits once it has printed, so an action after it never ran.
     #[test]
     fn read_identity_is_refused_alongside_an_action_it_would_skip() {
-        for skipped in
-            [["--capture", "5"], ["--await-boot", "up"], ["--expect-image", "a.elf"], ["--ensure-image", "a.elf"]]
-        {
+        for skipped in [
+            ["--capture", "5"],
+            ["--await-boot", "up"],
+            ["--expect-image", "a.elf"],
+            ["--ensure-image", "a.elf"],
+            ["--write", "a.elf"],
+        ] {
             assert!(parse(&[&["--board", "b", "--read-identity"][..], &skipped[..]].concat()).is_err(), "{skipped:?}");
+        }
+    }
+
+    /// `--write` is the write for an image no identity can verify; with one that
+    /// can, `--ensure-image` or `--expect-image` decides, and two deciders conflict.
+    #[test]
+    fn write_is_its_own_action_and_excludes_the_identity_ones() {
+        assert!(parse(&["--board", "b", "--write", "a.elf", "--await-boot", "up", "--capture", "5"]).is_ok());
+        for other in [["--ensure-image", "a.elf"], ["--expect-image", "a.elf"]] {
+            assert!(parse(&[&["--board", "b", "--write", "a.elf"][..], &other[..]].concat()).is_err(), "{other:?}");
         }
     }
 

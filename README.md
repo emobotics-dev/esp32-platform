@@ -42,6 +42,32 @@ Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
 cargo install --locked --git https://github.com/emobotics-dev/esp32-platform.git esp32-hil
 ```
 
+## Firmware identity
+
+An image names itself in one line, which `esp32-hil` reads to decide whether a
+board already runs it:
+
+```text
+identity: <project_name> version=<build mark> app_elf_sha256=<12 hex digits>
+```
+
+An application enables `identity` and its chip's feature (`esp32`, `esp32s3` or
+`esp32s31`), and patches `esp-bootloader-esp-idf` from crates.io to the source its
+esp-hal comes from, as it already does for esp-hal. Then:
+
+```rust
+// build.rs, with esp32-platform-build as a build dependency
+esp32_platform_build::emit_identity_env("s3", 8); // features tag, hash digits
+
+// main.rs: once per binary, then print the line at boot and on request
+esp32_platform::app_desc!("myapp"); // or app_desc!() for <package>/<binary>
+log::info!("{}", esp32_platform::identity::line()); // or identity::log()
+```
+
+The build mark is `<prefix>/<features>/<commit><+ if dirty>`, at most 31 bytes;
+a longer one does not compile. An image without this line can still be written,
+with `esp32-hil --write`, but not verified.
+
 ## The firmware
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
