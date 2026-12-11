@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A second core's stack, painted before the core starts and read later as a
-//! high-water mark.
+//! Stacks painted before use and read later as a high-water mark: a second
+//! core's ([`StackPaint`]) and the main one (`paint_main_stack`, on a chip).
 //!
 //! esp-hal leaves three things at the bottom of a second core's stack: its guard
 //! word at `ESP_HAL_CONFIG_STACK_GUARD_OFFSET` (60 by default), which a
@@ -12,6 +12,11 @@
 //! words above the first untouched run.
 
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+
+#[cfg(target_os = "none")]
+mod main_stack;
+#[cfg(target_os = "none")]
+pub use main_stack::{main_stack_margin, main_stack_size, paint_main_stack};
 
 /// The paint. Not zero, so a word a callee zeroed reads as touched, and not
 /// esp-hal's guard value.
@@ -77,6 +82,13 @@ impl Default for StackPaint {
 fn untouched_end(first: usize, end: usize, painted: impl Fn(usize) -> bool) -> usize {
     let run = (first..end).find(|&i| painted(i));
     run.map_or(first, |start| (start..end).find(|&i| !painted(i)).unwrap_or(end))
+}
+
+/// The first of `first`, `first + step`, … below `end` that no longer holds the
+/// paint, or `end` if all do: the deepest point a stack growing down reached.
+#[cfg_attr(not(target_os = "none"), allow(dead_code, reason = "the main stack is a chip's"))]
+fn first_touched(first: usize, end: usize, step: usize, painted: impl Fn(usize) -> bool) -> usize {
+    (first..end).step_by(step).find(|&at| !painted(at)).unwrap_or(end)
 }
 
 #[cfg(test)]
@@ -164,5 +176,21 @@ mod tests {
     fn no_paint_left_reads_as_a_full_stack() {
         let lent = painted(|s| s[GUARD_RESERVE / 4..].fill(7));
         assert_eq!(lent.paint.used(), Some(LEN - GUARD_RESERVE));
+    }
+
+    #[test]
+    fn the_main_scan_stops_at_the_deepest_frame() {
+        let stack = [PAINT, PAINT, 3, PAINT, 5];
+        assert_eq!(first_touched(0, 5, 1, |i| stack[i] == PAINT), 2);
+    }
+
+    #[test]
+    fn a_main_stack_all_paint_reads_as_unused_to_its_top() {
+        assert_eq!(first_touched(64, 128, 4, |_| true), 128);
+    }
+
+    #[test]
+    fn a_main_stack_touched_at_the_reserve_reads_as_full() {
+        assert_eq!(first_touched(64, 128, 4, |_| false), 64);
     }
 }

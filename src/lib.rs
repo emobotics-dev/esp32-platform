@@ -10,15 +10,27 @@
 //! - [`identity`]: the image's descriptor and the one line it names itself by.
 //! - [`turn`]: turns at one resource, first come first served, for a fixed set of users.
 //! - [`trng`]: a sample of the TRNG's words, printed for a host to judge their entropy.
-//! - [`stack`]: a second core's stack, painted before it starts and read as a high-water mark.
+//! - [`stack`]: stacks painted before use and read as a high-water mark: a second core's and the main one.
+//! - `monitor` (feature `monitor`): scheduling latency, heap regions and stacks, reported.
+//! - `heap` (feature `monitor`): how full the global heap's internal regions got.
 
 #![cfg_attr(not(test), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
+
+// Feature-only: `rtos-trace` turns on esp-rtos's scheduler hooks, which
+// `monitor` implements; nothing here names esp-rtos.
+#[cfg(feature = "rtos-trace")]
+use esp_rtos as _;
 
 pub mod console;
 pub mod crash;
+#[cfg(feature = "monitor")]
+pub mod heap;
 pub mod identity;
+#[cfg(feature = "monitor")]
+pub mod monitor;
 pub mod stack;
 pub mod trng;
 pub mod turn;

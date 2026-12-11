@@ -15,11 +15,16 @@ depend on this crate, so either can change without the other.
 | `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 | `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
-| `stack` | A second core's stack, painted before the core starts and read as a high-water mark, skipping what esp-hal parks at its bottom |
+| `stack` | Stacks painted before use and read as a high-water mark: a second core's, skipping what esp-hal parks at its bottom, and the main one (`paint_main_stack`, first thing in `main`) |
+| `monitor` | Feature `monitor`: scheduling latency, heap regions, thread and main stacks, reported. `exec-trace` times every executor poll, `rtos-trace` accounts each thread's CPU time |
+| `heap` | Feature `monitor`: the global heap's internal regions' high-water mark, sampled where the peak plausibly is |
 
 Planned, from the code the board support crates and applications each carry:
-the panic handler, hang detection, the console, heap and PSRAM set-up, stack and
-task measurement, the flash mode and the firmware's identity.
+the panic handler, hang detection, the console, heap and PSRAM set-up, and the
+flash mode.
+
+`monitor`'s warning bar for a late wakeup or a long poll is 5 ms;
+`ESP32_PLATFORM_LATENCY_WARN_US` at build time sets another.
 
 ## The HIL harness
 
