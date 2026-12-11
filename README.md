@@ -11,17 +11,99 @@ depend on this crate, so either can change without the other.
 
 | Module | What |
 |---|---|
+| `console` | The markers a board's console prints for a host to judge a capture by |
 | `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
+| `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
 
-Planned, from the code `m5stack-core`, `korvo1-bsp` and `oxicharge` each carry:
+Planned, from the code the board support crates and applications each carry:
 the panic handler, hang detection, the console, heap and PSRAM set-up, stack and
-task measurement, the flash mode, the firmware's identity, and the host tools
-that flash a board and judge its log.
+task measurement, the flash mode and the firmware's identity.
+
+## The HIL harness
+
+`hil/` is `esp32-hil`, a host tool (Linux) and library that claims a board,
+resets it, writes an image only when the board runs another, keeps every byte
+it prints and judges the capture. It is the harness the board support crates
+each carried, as one crate. A board is addressed by the USB device
+its console is: the chip's own USB-Serial-JTAG, a CP2102N, or any bridge by its
+`by-id` path. Which boards a bench has is in `hil.toml`, see
+[`hil.toml.example`](hil.toml.example).
+
+```sh
+cargo run --release -p esp32-hil -- --board s3 --ensure-image <ELF> --capture 20
+cargo run --release -p esp32-hil -- --help
+```
+
+A BSP or an application that drives a board carries no copy and no pin of it.
+Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
+
+```sh
+cargo install --locked --git https://github.com/emobotics-dev/esp32-platform.git esp32-hil
+```
+
+A board that is not on USB yet fails the run at once, naming it.
+`--await-present SECS` waits that long for it instead, woken by its arrival.
+
+### The board lock
+
+A run holds `<lock dir>/<board id>.lock` for its whole duration. The lock dir is
+`--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under a
+directory every container of this host sees. The harnesses the BSPs carried
+before lock in other directories with the same file names, so while one is
+still in use, set its lock-dir variable and `ESP32_HIL_LOCK_DIR` to one path.
+An old harness without such a variable locked in its `--out` directory and
+excludes no other checkout.
+
+## Firmware identity
+
+An image names itself in one line, which `esp32-hil` reads to decide whether a
+board already runs it:
+
+```text
+identity: <project_name> version=<build mark> app_elf_sha256=<12 hex digits>
+```
+
+An application enables `identity` and its chip's feature (`esp32`, `esp32s3` or
+`esp32s31`), and patches `esp-bootloader-esp-idf` from crates.io to the source its
+esp-hal comes from, as it already does for esp-hal. Then:
+
+```rust
+// build.rs, with esp32-platform-build as a build dependency
+esp32_platform_build::emit_identity_env("s3", 8); // features tag, hash digits
+
+// main.rs: once per binary, then print the line at boot and on request
+esp32_platform::app_desc!("myapp"); // or app_desc!() for <package>/<binary>
+log::info!("{}", esp32_platform::identity::line()); // or identity::log()
+```
+
+The build mark is `<prefix>/<features>/<commit><+ if dirty>`, at most 31 bytes;
+a longer one does not compile. An image without this line can still be written,
+with `esp32-hil --write`, but not verified.
+
+## The firmware
+
+`firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
+ESP32-S31), naming no board. It prints its identity at boot and a tick every
+second, and takes three console bytes: `v` for the identity again, `p` to
+panic, `R` to reset itself. The `alt` feature builds a second image of the same
+chip, for a write that must replace the first. CI builds all of them.
+
+```sh
+cd firmware && cargo build --release --features esp32s3 --target xtensa-esp32s3-none-elf
+```
 
 ## Tests
 
-`cargo test` on the host, for everything that needs no chip.
+`cargo test --workspace` on the host, for everything that needs no chip or
+board. The harness's tests that need a board are ignored and name the rig they
+need. They run against `firmware/`:
+
+```sh
+ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> \
+  ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
+  cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
+```
 
 ## License
 

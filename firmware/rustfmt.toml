@@ -1,0 +1,18 @@
+# One rustfmt formats this tree: the `esp` toolchain's, which builds every
+# target. `required_version` makes any other rustfmt refuse.
+#
+# No `wrap_comments`: it rewrapped comments differently in every rustfmt build
+# (1.11 would have rewrapped 108 files that 1.10 left alone), and each build
+# accepts the other's output, so CI could not tell. Without it, rustfmt 1.10 and
+# 1.11 agree on this tree to the byte, so a toolchain bump is no whitespace change.
+#
+# BUMP THIS WITH THE TOOLCHAIN. A new `esp` release brings a new rustfmt, and
+# until this line follows it nobody can format at all.
+required_version = "=1.11.0"
+
+max_width = 120
+use_small_heuristics = "Max"
+imports_granularity = "Crate"
+reorder_imports = true
+group_imports = "StdExternalCrate"
+style_edition = "2024"

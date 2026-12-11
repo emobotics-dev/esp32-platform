@@ -1,6 +1,6 @@
-# verdict<TAB>console line; the first reset and panic lines are from the CoreS3 rig, 2026-12-04
-crash	[00000.525 WARN ] [bc] previous panic @ oxicharge-cores3/src/ui/console.rs:160:20: APPARATUS: plain crash (reason 0x4fc045fa)
-crash	[PANIC] panicked at oxicharge-cores3/src/ui/console.rs:161:47:
+# verdict<TAB>console line; the first reset and panic lines are from an ESP32-S3 rig, 2026-12-04
+crash	[00000.525 WARN ] [bc] previous panic @ app/src/ui/console.rs:160:20: APPARATUS: plain crash (reason 0x4fc045fa)
+crash	[PANIC] panicked at app/src/ui/console.rs:161:47:
 crash	[00000.525 INFO ] boot ok; reset reason = Some(SysRtcWdt)
 crash	[00000.525 INFO ] boot ok; reset reason = Some(SysBrownOut)
 crash	[00000.525 INFO ] boot ok; reset reason = Some(CpuLockup)

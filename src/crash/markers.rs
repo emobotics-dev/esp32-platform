@@ -5,9 +5,12 @@
 /// Begins the line a board repeats until its crashes are acknowledged.
 pub const CRASH: &str = "[CRASH]";
 
+/// Begins the line a panic handler prints before the board resets.
+pub const PANIC: &str = "[PANIC]";
+
 /// Any of these in a line is a crash: ours, both boards' panic print, and what
 /// images before [`CRASH`] logged on the boot after one, and ESP-IDF's.
-pub const MARKERS: [&str; 5] = [CRASH, "[PANIC]", "[bc] previous panic", "[prev-panic]", "Guru Meditation"];
+pub const MARKERS: [&str; 5] = [CRASH, PANIC, "[bc] previous panic", "[prev-panic]", "Guru Meditation"];
 
 /// Whether `marker` is one of [`MARKERS`]: a board asserts it of its BSP's own.
 #[must_use]

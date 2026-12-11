@@ -1,0 +1,3 @@
+# The linker is the image's (CARGO_TARGET_<TRIPLE>_LINKER, from /opt/esp-env.sh).
+[unstable]
+build-std = ["alloc", "core"]

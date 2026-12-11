@@ -21,28 +21,54 @@ jobs:
   host:
     name: Format, lint and test (host)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
 
   targets:
     name: Lint (${{ matrix.target }})
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     strategy:
       matrix:
-        target: [xtensa-esp32s3-none-elf, riscv32imafc-unknown-none-elf]
+        include:
+          - { chip: esp32, target: xtensa-esp32-none-elf }
+          - { chip: esp32s3, target: xtensa-esp32s3-none-elf }
+          - { chip: esp32s31, target: riscv32imafc-unknown-none-elf }
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings
+      # A dependency's lints are not reported, so the firmware's build does not lint this.
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features identity,${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
+
+  firmware:
+    name: Firmware (${{ matrix.chip }})
+    runs-on: [rust, esp32]
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    strategy:
+      matrix:
+        include:
+          - { chip: esp32, target: xtensa-esp32-none-elf }
+          - { chip: esp32s3, target: xtensa-esp32s3-none-elf }
+          - { chip: esp32s31, target: riscv32imafc-unknown-none-elf }
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
+      # Linked, not only checked: the image is what the harness's on-target tests write.
+      - run: cargo build --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }}
+      - run: cargo build --release --locked --features ${{ matrix.chip }},alt --target ${{ matrix.target }}
 
   miri:
     name: Miri (turn's atomics, 32 thread schedules)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v7
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     steps:
       - uses: actions/checkout@v4
       # `turn` is lock-free; this is what checks its atomics for data races and
@@ -51,3 +77,7 @@ jobs:
       - run: cargo +nightly miri test --locked turn
         env:
           MIRIFLAGS: -Zmiri-many-seeds=0..32
+      # Isolation off: a `flash` test opens a file it wrote, which Miri refuses.
+      - run: cargo +nightly miri test --locked -p esp32-hil
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
