@@ -44,6 +44,19 @@ impl SystemMonitor for Health {
     }
 }
 
+/// The stack of [`resident`], taken from the heap: a thread and a heap use the report must find.
+const RESIDENT_STACK: usize = 4096;
+/// How deep [`resident`] runs once, so its thread's high-water is at least this.
+const RESIDENT_DEPTH: usize = 1024;
+
+/// A thread that touches [`RESIDENT_DEPTH`] bytes of its stack, then sleeps for good.
+fn resident() {
+    core::hint::black_box([0u8; RESIDENT_DEPTH]);
+    loop {
+        esp_rtos::CurrentThreadHandle::get().delay(esp_hal::time::Duration::from_secs(3600));
+    }
+}
+
 #[embassy_executor::task]
 async fn latency_probe() -> ! {
     esp32_platform::monitor::latency_probe().await
@@ -62,6 +75,7 @@ async fn main(spawner: Spawner) -> ! {
     println!("{}", identity::line());
     println!("{BANNER}");
     spawner.spawn(latency_probe().expect("one latency probe"));
+    drop(esp_rtos::thread::ThreadSpawner::new(RESIDENT_STACK).with_name("resident").spawn(resident));
 
     let mut ticks = 0u32;
     let mut next = Instant::now() + Duration::from_secs(1);
