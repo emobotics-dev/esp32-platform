@@ -649,6 +649,7 @@ pub(crate) mod tests {
     /// board plugged into an empty bench arrives in a directory that did not
     /// exist when the wait began.
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: inotify and a real pseudo-terminal")]
     fn a_board_whose_directory_does_not_exist_yet_is_opened_when_it_arrives() {
         let root = scratch("arrive");
         let by_id = root.join("serial").join("by-id");
@@ -671,6 +672,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: inotify and a real pseudo-terminal")]
     fn a_board_that_never_arrives_is_reported_at_the_budget() {
         let root = scratch("never");
         let link = root.join("serial").join("by-id").join("usb-board-if00");
