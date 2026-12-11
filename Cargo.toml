@@ -9,7 +9,8 @@ description = "What every ESP32 application needs beside its board (no_std): the
 
 [workspace]
 members = ["build", "hil"]
-exclude = ["firmware"]
+# `work/` holds scratch checkouts of other repositories, which build as themselves.
+exclude = ["firmware", "work"]
 
 [features]
 # The application descriptor and the identity line (`identity`), for one chip.
