@@ -1741,14 +1741,14 @@ pub(crate) mod ontarget {
         // Heard first, or the silence below could be a dead line.
         let _ = reset_attached(&board, &mut l).expect("reset");
         let alive = read_identity(&mut l, banner.as_deref(), IDENTITY_BUDGET).expect("the port");
-        assert!(matches!(alive, Capture::Identified(_)), "the board does not identify itself: {alive:?}");
+        let Capture::Identified(before) = alive else { panic!("the board does not identify itself: {alive:?}") };
 
         let rom = park(&board, &mut l, Lands::RomLoader, banner.as_deref()).expect("park");
         let parked = read_identity(&mut l, banner.as_deref(), PARKED_FOR).expect("the port, parked");
         assert!(!matches!(parked, Capture::Identified(_)), "parked ({rom}), but it started its firmware: {parked:?}");
 
         let back = park(&board, &mut l, Lands::Firmware, banner.as_deref()).expect("release");
-        assert!(back.contains("identity:"), "a released board did not identify itself: {back}");
+        assert_eq!(back, before.to_string(), "the released board is not the image it was parked with");
     }
     /// The port opens at once after a reset, whatever tool made it.
     ///
