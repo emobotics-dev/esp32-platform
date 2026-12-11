@@ -10,6 +10,7 @@
 //! - [`identity`]: the image's descriptor and the one line it names itself by.
 //! - [`turn`]: turns at one resource, first come first served, for a fixed set of users.
 //! - [`trng`]: a sample of the TRNG's words, printed for a host to judge their entropy.
+//! - [`stack`]: a second core's stack, painted before it starts and read as a high-water mark.
 
 #![cfg_attr(not(test), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
@@ -18,5 +19,6 @@
 pub mod console;
 pub mod crash;
 pub mod identity;
+pub mod stack;
 pub mod trng;
 pub mod turn;

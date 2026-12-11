@@ -15,6 +15,7 @@ depend on this crate, so either can change without the other.
 | `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 | `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
+| `stack` | A second core's stack, painted before the core starts and read as a high-water mark, skipping what esp-hal parks at its bottom |
 
 Planned, from the code the board support crates and applications each carry:
 the panic handler, hang detection, the console, heap and PSRAM set-up, stack and
