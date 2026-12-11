@@ -85,14 +85,36 @@ mod tests {
 
     const LEN: usize = 1024;
 
-    /// A stack lent for the test's life, painted, with `touch` applied after.
-    fn painted(touch: impl FnOnce(&mut [u32])) -> (&'static mut [u32], StackPaint) {
-        let stack: &'static mut [u32] = Box::leak(vec![0xDEAD_BEEF; LEN / 4].into_boxed_slice());
-        let paint = StackPaint::new();
-        // SAFETY: a leaked allocation, used by this test alone.
-        unsafe { paint.paint(stack.as_mut_ptr(), LEN) };
-        touch(stack);
-        (stack, paint)
+    /// A painted stack and the memory under it, freed with it: the test is the program.
+    struct Lent {
+        bottom: *mut u32,
+        paint: StackPaint,
+    }
+
+    impl Lent {
+        fn words(&self) -> &[u32] {
+            // SAFETY: the allocation `painted` made, alive until `drop`.
+            unsafe { core::slice::from_raw_parts(self.bottom, LEN / 4) }
+        }
+    }
+
+    impl Drop for Lent {
+        fn drop(&mut self) {
+            // SAFETY: `painted`'s allocation, freed once, after its last read.
+            drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(self.bottom, LEN / 4)) });
+        }
+    }
+
+    /// A stack painted, then `touch` applied through the pointer the paint
+    /// holds, as the core running on it would.
+    fn painted(touch: impl FnOnce(&mut [u32])) -> Lent {
+        let bottom = Box::into_raw(vec![0xDEAD_BEEF_u32; LEN / 4].into_boxed_slice()).cast::<u32>();
+        let lent = Lent { bottom, paint: StackPaint::new() };
+        // SAFETY: an allocation this test alone uses, alive as long as `lent`.
+        unsafe { lent.paint.paint(bottom, LEN) };
+        // SAFETY: derived from the pointer the paint holds, which stays valid under it.
+        touch(unsafe { core::slice::from_raw_parts_mut(bottom, LEN / 4) });
+        lent
     }
 
     #[test]
@@ -102,45 +124,45 @@ mod tests {
 
     #[test]
     fn an_untouched_stack_reads_empty() {
-        let (_, paint) = painted(|_| {});
-        assert_eq!(paint.used(), Some(0));
+        let lent = painted(|_| {});
+        assert_eq!(lent.paint.used(), Some(0));
     }
 
     #[test]
     fn the_guard_reserve_is_left_as_it_was() {
-        let (stack, _) = painted(|_| {});
-        assert!(stack[..GUARD_RESERVE / 4].iter().all(|&w| w == 0xDEAD_BEEF));
-        assert!(stack[GUARD_RESERVE / 4..].iter().all(|&w| w == PAINT));
+        let lent = painted(|_| {});
+        assert!(lent.words()[..GUARD_RESERVE / 4].iter().all(|&w| w == 0xDEAD_BEEF));
+        assert!(lent.words()[GUARD_RESERVE / 4..].iter().all(|&w| w == PAINT));
     }
 
     #[test]
     fn frames_from_the_top_count_as_used() {
-        let (_, paint) = painted(|s| s[LEN / 4 - 25..].fill(7));
-        assert_eq!(paint.used(), Some(100));
+        let lent = painted(|s| s[LEN / 4 - 25..].fill(7));
+        assert_eq!(lent.paint.used(), Some(100));
     }
 
     #[test]
     fn the_hand_off_above_the_guard_is_not_use() {
         // The entry closure esp-hal parks on the bottom of the paint, and frames at the top.
-        let (_, paint) = painted(|s| {
+        let lent = painted(|s| {
             s[GUARD_RESERVE / 4..GUARD_RESERVE / 4 + 6].fill(1);
             s[LEN / 4 - 25..].fill(7);
         });
-        assert_eq!(paint.used(), Some(100));
+        assert_eq!(lent.paint.used(), Some(100));
     }
 
     #[test]
     fn a_frame_that_skipped_a_word_still_counts_to_its_deepest_word() {
-        let (_, paint) = painted(|s| {
+        let lent = painted(|s| {
             s[LEN / 4 - 40..].fill(7);
             s[LEN / 4 - 30] = PAINT;
         });
-        assert_eq!(paint.used(), Some(160));
+        assert_eq!(lent.paint.used(), Some(160));
     }
 
     #[test]
     fn no_paint_left_reads_as_a_full_stack() {
-        let (_, paint) = painted(|s| s[GUARD_RESERVE / 4..].fill(7));
-        assert_eq!(paint.used(), Some(LEN - GUARD_RESERVE));
+        let lent = painted(|s| s[GUARD_RESERVE / 4..].fill(7));
+        assert_eq!(lent.paint.used(), Some(LEN - GUARD_RESERVE));
     }
 }
