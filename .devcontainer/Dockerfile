@@ -11,6 +11,8 @@ FROM debian:trixie-slim
 # build-essential: the host linker, for tests and the HIL harness.
 # libudev1, libusb-1.0-0: espflash, probe-rs and OpenOCD, which the harness runs.
 # adb, ffmpeg: a phone as the camera on a board's display, and reading its recordings.
+# python3-png, python3-lz4: LVGL's LVGLImage.py, which oxivgl's build scripts run, so the
+# BSP examples built here can be put on a board.
 # docker-clean deletes every .deb after install and would empty the cache mounts.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -24,7 +26,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libudev1 \
         libusb-1.0-0 \
         adb \
-        ffmpeg
+        ffmpeg \
+        python3 \
+        python3-png \
+        python3-lz4
 
 # rustup (stable, nightly with Miri, esp), cargo with espflash and probe-rs, and Miri's
 # sysroot. Owned by uid 1000, the developer, whatever tool adds that user.
