@@ -12,27 +12,37 @@ description = "esp32-platform on a chip: the image its harness is tested with, o
 [workspace]
 
 [features]
-esp32 = ["esp-hal/esp32", "esp-println/esp32", "esp-println/uart", "esp32-platform/esp32"]
-esp32s3 = ["esp-hal/esp32s3", "esp-println/esp32s3", "esp-println/jtag-serial", "esp32-platform/esp32s3"]
-esp32s31 = ["esp-hal/esp32s31", "esp-println/esp32s31", "esp-println/uart", "esp32-platform/esp32s31"]
+esp32 = ["esp-hal/esp32", "esp-println/esp32", "esp-println/uart", "esp-rtos/esp32", "esp-alloc/esp32", "esp32-platform/esp32"]
+esp32s3 = ["esp-hal/esp32s3", "esp-println/esp32s3", "esp-println/jtag-serial", "esp-rtos/esp32s3", "esp-alloc/esp32s3", "esp32-platform/esp32s3"]
+esp32s31 = ["esp-hal/esp32s31", "esp-println/esp32s31", "esp-println/uart", "esp-rtos/esp32s31", "esp-alloc/esp32s31", "esp32-platform/esp32s31"]
 # A second image of the same chip, for a write that must replace the first.
 alt = []
+# The monitor's exact poll timing and per-thread CPU accounting.
+trace = ["esp32-platform/exec-trace", "esp32-platform/rtos-trace"]
 
 [dependencies]
-esp32-platform = { path = "..", features = ["identity"] }
+embassy-executor = { version = "0.10.0", features = ["nightly"] }
+embassy-futures = "0.1"
+embassy-time = "0.5.1"
+embedded-io-async = "0.7"
+esp32-platform = { path = "..", features = ["identity", "monitor"] }
 # The esp-hal family at the emobotics fork revision: one source for all chips.
+esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["unstable"] }
-esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", default-features = false, features = ["critical-section"] }
-nb = "1"
+esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", default-features = false, features = ["critical-section", "log-04"] }
+esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["embassy", "esp-alloc"] }
+log = "0.4"
 
 [build-dependencies]
 esp32-platform-build = { path = "../build" }
 
-# esp32-platform takes esp-bootloader-esp-idf from crates.io, as an application's
-# BSP does: here, as there, the patch makes it and its esp-hal the fork's.
+# esp32-platform takes the esp-hal family from crates.io, as an application's
+# BSP does: here, as there, the patch makes them the fork's.
 [patch.crates-io]
+esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 
 [profile.release]
 opt-level = "s"

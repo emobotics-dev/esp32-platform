@@ -63,9 +63,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
+      - run: cargo clippy --release --locked --features ${{ matrix.chip }},trace --target ${{ matrix.target }} -- -D warnings
       # Linked, not only checked: the image is what the harness's on-target tests write.
       - run: cargo build --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }}
       - run: cargo build --release --locked --features ${{ matrix.chip }},alt --target ${{ matrix.target }}
+      - run: cargo build --release --locked --features ${{ matrix.chip }},trace --target ${{ matrix.target }}
 
   miri:
     name: Miri (turn's atomics and stack's raw memory, 32 thread schedules)

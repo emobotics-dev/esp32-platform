@@ -91,9 +91,10 @@ with `esp32-hil --write`, but not verified.
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, and takes three console bytes: `v` for the identity again, `p` to
-panic, `R` to reset itself. The `alt` feature builds a second image of the same
-chip, for a write that must replace the first. CI builds all of them.
+second, and takes four console bytes: `v` for the identity again, `m` for the
+monitor's report, `p` to panic, `R` to reset itself. The `alt` feature builds a
+second image of the same chip, for a write that must replace the first, and
+`trace` one with the monitor's trace hooks. CI builds all of them.
 
 ```sh
 cd firmware && cargo build --release --features esp32s3 --target xtensa-esp32s3-none-elf
