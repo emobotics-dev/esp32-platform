@@ -305,21 +305,21 @@ mod tests {
     /// What the platform prints, the harness reads, field for field.
     #[test]
     fn the_platform_line_is_read_field_for_field() {
-        let line = platform_line("evcc", "oxichg/evcc/c2/9763b272+", sha_starting(&SHA));
+        let line = platform_line("main", "app/main/32s31/9763b272+", sha_starting(&SHA));
         let id = from_line(&line).expect("the platform's own line must parse");
-        assert_eq!(id.project_name, "evcc");
-        assert_eq!(id.version, "oxichg/evcc/c2/9763b272+");
+        assert_eq!(id.project_name, "main");
+        assert_eq!(id.version, "app/main/32s31/9763b272+");
         assert_eq!(id.sha256_prefix, "d862a888b3f7");
     }
 
-    /// The BSPs' lines, captured on the rig from oxicharge's `evcc`: the mark
-    /// first, the crate version behind `version=`. Read as fields they would
+    /// Lines the BSPs printed before the platform owned identity, captured on
+    /// the rig: the mark first, the crate version behind `version=`. Read as fields they would
     /// compare the mark with the binary's name, so they are not an identity.
     #[test]
     fn a_bsp_era_line_is_not_an_identity() {
         for line in [
-            "INFO: identity: oxichg/evcc/c2/9763b272+ version=0.3.0 app_elf_sha256=2f35ee4b0e2b",
-            "[00000.753 INFO ] identity: oxichg/evcc/c/9763b272+ version=0.3.0 app_elf_sha256=dc406b8e2730",
+            "INFO: identity: app/main/c2/9763b272+ version=0.3.0 app_elf_sha256=2f35ee4b0e2b",
+            "[00000.753 INFO ] identity: app/main/c/9763b272+ version=0.3.0 app_elf_sha256=dc406b8e2730",
             "[00000.276 INFO ] identity: demos/display/a30fbf+ version=0.1.0 app_elf_sha256=d862a888b3f7",
         ] {
             assert_eq!(from_line(line), None, "{line}");

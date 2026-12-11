@@ -140,7 +140,7 @@ mod tests {
     fn the_line_names_both_descriptor_fields_and_a_hash_prefix() {
         let mut sha = [0u8; 32];
         sha[..7].copy_from_slice(&[0x2f, 0x35, 0xee, 0x4b, 0x0e, 0x2b, 0xff]);
-        let line = Line { project_name: "evcc", version: "oxichg/evcc/c2/9763b272+", app_elf_sha256: &sha };
-        assert_eq!(line.to_string(), "identity: evcc version=oxichg/evcc/c2/9763b272+ app_elf_sha256=2f35ee4b0e2b");
+        let line = Line { project_name: "main", version: "app/main/32s31/9763b272+", app_elf_sha256: &sha };
+        assert_eq!(line.to_string(), "identity: main version=app/main/32s31/9763b272+ app_elf_sha256=2f35ee4b0e2b");
     }
 }

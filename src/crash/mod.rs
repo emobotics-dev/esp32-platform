@@ -332,7 +332,7 @@ mod tests {
         let kind = |reset, panic| Board(EMPTY).restart(reset, panic);
         assert_eq!(kind(ChipPowerOn, None), Restart::PowerUp);
         assert_eq!(kind(CoreSw, None), Restart::Asked);
-        assert_eq!(kind(CoreSw, Some("x")), Restart::Watchdog, "a software reset ends a panic on the Korvo-1");
+        assert_eq!(kind(CoreSw, Some("x")), Restart::Watchdog, "a software reset ends a panic on the ESP32-S31");
         assert_eq!(kind(SysRtcWdt, None), Restart::Watchdog);
         assert_eq!(kind(SysRwdt, None), Restart::Watchdog);
         assert_eq!(kind(SysBrownOut, None), Restart::Unexplained);

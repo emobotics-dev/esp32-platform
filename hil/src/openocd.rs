@@ -98,7 +98,7 @@ const TYPE_APP: u8 = 0x00;
 /// The parts of a merged image that `espflash flash` writes too: everything
 /// before the first partition (bootloader, partition table), and each app
 /// partition up to the image's end. Data partitions are left out: a merged
-/// image fills them with 0xFF, and writing that erased the `nvs` a CoreS3 keeps
+/// image fills them with 0xFF, and writing that erased the `nvs` an ESP32-S3 keeps
 /// its EEBUS identity in, so every write gave the station a new key.
 ///
 /// # Errors
@@ -226,7 +226,7 @@ fn verified(log: &str, writes: usize) -> bool {
 mod tests {
     use super::*;
 
-    /// The probe is selected before the board config loads: with two CoreS3
+    /// The probe is selected before the board config loads: with two ESP32-S3
     /// attached, an unqualified OpenOCD picks one, maybe the wrong one.
     #[test]
     fn the_probe_is_named_before_the_target() {
@@ -274,7 +274,7 @@ mod tests {
         assert!(c.contains("program_esp /a.bin 0x0 verify") && c.contains("program_esp /b.bin 0x10000 verify"), "{c}");
     }
 
-    /// The CoreS3 layout: `nvs` at 0x9000, `phy_init` at 0xf000, the app at 0x10000.
+    /// The ESP32-S3 layout: `nvs` at 0x9000, `phy_init` at 0xf000, the app at 0x10000.
     fn merged(app_len: usize) -> Vec<u8> {
         let mut image = vec![0xFF; 0x10000 + app_len];
         let entries: [(u8, u8, u32, u32); 3] =

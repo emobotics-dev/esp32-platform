@@ -46,7 +46,7 @@ use nix::sys::termios::{self, BaudRate, ControlFlags, LocalFlags, SetArg, Specia
 use crate::listen::Source;
 
 /// The console rate of a board behind a CP2102N: the bridge's default, what
-/// `espflash monitor` expects, and what `korvo1-bsp` brings UART0 up at.
+/// `espflash monitor` expects, and the usual UART0 console rate.
 pub const CONSOLE_BAUD: u32 = 115_200;
 
 /// How long a silent read blocks before returning empty, in deciseconds
@@ -639,8 +639,8 @@ pub(crate) mod tests {
 ///   bridge, whose `by-id` name is not MAC-derived — that full path. Never a
 ///   `ttyACM` number, which renumbers on replug (§1).
 ///
-/// Two instead need a board whose reset lines the harness drives (a Korvo-1, a
-/// Fire27, or any board configured `reset = "serial-lines"`), since what they
+/// Two instead need a board whose reset lines the harness drives (a CP2102N board, a
+/// bridged ESP32, or any board configured `reset = "serial-lines"`), since what they
 /// prove is that pulsing the tty's own control lines restarts the chip.
 ///
 /// The probe byte and the reply it should produce are the caller's: `v` and
@@ -717,7 +717,7 @@ mod ontarget {
     /// [`crate::board::Board::usb_jtag`] or [`crate::board::Board::cp2102n`], so
     /// the tests and the tool cannot disagree about how a board is addressed —
     /// or a full `/dev/serial/by-id/...` path, which is how a board behind an
-    /// external bridge (a Fire27, a bench adapter) is named, since its by-id
+    /// external bridge (a bridged ESP32, a bench adapter) is named, since its by-id
     /// name is not derived from either.
     ///
     /// Decided by shape rather than by a second variable: a leading `/` is a
@@ -737,10 +737,10 @@ mod ontarget {
     /// The baud rate for whichever board [`tty`] resolves.
     ///
     /// This crate has no way to infer a chip's console rate from a bare
-    /// device path, so a path-addressed board keeps the CoreS3/Fire27 default
+    /// device path, so a path-addressed board keeps the ESP32-S3 and bridged-ESP32 default
     /// (1 Mbaud) — the same assumption [`crate::board::ontarget::flash_config`]
     /// makes for its chip. A MAC is that same default; anything else is a
-    /// Korvo-1 adapter serial, at [`CONSOLE_BAUD`].
+    /// CP2102N adapter serial, at [`CONSOLE_BAUD`].
     fn baud() -> u32 {
         let board = required("ESP32_HIL_BOARD", "the board's MAC, adapter serial, or its /dev/serial/by-id path");
         if board.starts_with('/') || board.contains(':') { 1_000_000 } else { CONSOLE_BAUD }
@@ -985,7 +985,7 @@ mod ontarget {
     /// bench run, and until it has been made, this is the test that has not
     /// been run rather than a claim that has been checked.
     ///
-    /// Needs a board whose reset lines the harness drives — a Korvo-1, a Fire27,
+    /// Needs a board whose reset lines the harness drives — a CP2102N board, a bridged ESP32,
     /// or any board configured `reset = "serial-lines"`. Nothing is sent to it.
     #[test]
     #[ignore = "needs the rig: a board whose reset lines the harness drives, ESP32_HIL_BOARD=<adapter-serial|path>"]
@@ -1047,12 +1047,12 @@ mod ontarget {
         assert!(t0.elapsed() < Duration::from_millis(500), "the probe must be cheap: {:?}", t0.elapsed());
     }
 
-    /// A Korvo-1's console bridge does not reset with the `SoC`. That is the
+    /// A CP2102N board's console bridge does not reset with the `SoC`. That is the
     /// premise the whole `SerialLines` route rests on for that board, so it is
     /// asserted directly: the fd count must be unchanged across a reset, and
     /// the same source must still read.
     #[test]
-    #[ignore = "needs the rig: a Korvo-1 on its CP2102N console, ESP32_HIL_BOARD=<adapter-serial>"]
+    #[ignore = "needs the rig: a board on its onboard CP2102N console, ESP32_HIL_BOARD=<adapter-serial>"]
     fn the_console_bridge_survives_a_reset_of_the_soc() {
         let _rig = rig();
         let t = tty();

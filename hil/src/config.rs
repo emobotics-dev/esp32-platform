@@ -17,8 +17,8 @@
 //!
 //! ## Three board shapes, one schema
 //!
-//! A board is addressed by exactly one of `mac` (a CoreS3), `serial` (a
-//! Korvo-1's onboard CP2102N) or `port` (anything else — a Fire27 behind its
+//! A board is addressed by exactly one of `mac` (an ESP32-S3), `serial` (an
+//! onboard CP2102N) or `port` (anything else — an ESP32 behind its
 //! bridge, a bench adapter). There is no separate "board kind" key: which one
 //! is set already says which board this is, the same way it did before a
 //! second named shape existed, and `BoardConfig::to_board` refuses a config
@@ -30,18 +30,18 @@
 //! ```toml
 //! default_rig = "bench"
 //!
-//! [rigs.bench.cores3]
+//! [rigs.bench.s3]
 //! mac    = "1C:DB:D4:BA:83:38"   # the by-id path is derived from this
-//! banner = "m5stack-core"        # optional: buys the did-it-boot distinction
+//! banner = "my-app"                # optional: buys the did-it-boot distinction
 //!
-//! [rigs.bench.korvo1]
+//! [rigs.bench.s31]
 //! serial = "0080687f0b72f011861dfd9e1045c30f"  # the CP2102N's; the by-id
 //!                                              # path is derived from this
-//! banner = "rgb_scanout"                       # optional, same distinction
+//! banner = "my-app"                         # optional, same distinction
 //!
-//! [rigs.bench.fire27]            # behind a bridge: name the port, and give
+//! [rigs.bench.esp32]             # behind a bridge: name the port, and give
 //! port = "/dev/serial/by-id/usb-Silicon_Labs_CP2104_5864000922-if00-port0"
-//! id   = "fire27-5864000922"     # it a stable id of its own for the lock
+//! id   = "esp32-5864000922"      # it a stable id of its own for the lock
 //! baud = 1000000
 //! chip = "esp32"
 //! ```
@@ -71,10 +71,10 @@ pub const ENV_VAR: &str = "ESP32_HIL_CONFIG";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardConfig {
-    /// A CoreS3's MAC. The `by-id` path is derived from it, so it is not
+    /// An ESP32-S3's MAC. The `by-id` path is derived from it, so it is not
     /// restated.
     pub mac: Option<String>,
-    /// A Korvo-1's onboard CP2102N adapter serial. The `by-id` path is derived
+    /// an onboard CP2102N's adapter serial. The `by-id` path is derived
     /// from it, so it is not restated. An alternative to `mac`, never given
     /// alongside it.
     pub serial: Option<String>,
@@ -99,8 +99,8 @@ pub struct BoardConfig {
     ///   reset loses the boot output that the reset exists to read.
     ///
     /// Defaults to `probe-rs` for a `mac` board and `serial-lines` for a
-    /// `serial` or `port` one — a board named by MAC is a CoreS3 with a debug
-    /// probe, and a Korvo-1's console bridge is a separate chip that does not
+    /// `serial` or `port` one — a board named by MAC is an ESP32-S3 with a debug
+    /// probe, and a CP2102N board's console bridge is a separate chip that does not
     /// reset with the `SoC`, which makes the held-line route strictly better
     /// there than anything that lets go of the port.
     pub reset: Option<String>,
@@ -245,7 +245,7 @@ impl BoardConfig {
         }
     }
 
-    /// The probe serial OpenOCD selects a CoreS3 by: its MAC.
+    /// The probe serial OpenOCD selects an ESP32-S3 by: its MAC.
     fn openocd_serial(&self, key: &str) -> Result<String, String> {
         if self.chip.as_deref().is_some_and(|c| c != crate::openocd::CHIP) {
             return Err(format!("`{key} = \"openocd\"` is written for the {}", crate::openocd::CHIP));
@@ -374,36 +374,36 @@ mod tests {
 # the rig this checkout talks to
 default_rig = "bench"
 
-[rigs.bench.cores3]
+[rigs.bench.s3]
 mac    = "1C:DB:D4:BA:83:38"
-banner = "m5stack-core"
+banner = "my-app"
 
-[rigs.bench.korvo1]
+[rigs.bench.s31]
 serial = "0080687f0b72f011861dfd9e1045c30f"
-banner = "rgb_scanout"
+banner = "my-app"
 
-[rigs.bench.fire27]
+[rigs.bench.esp32]
 port = "/dev/serial/by-id/usb-Silicon_Labs_CP2104_5864000922-if00-port0"
-id   = "fire27-5864000922"
+id   = "esp32-5864000922"
 baud = 1000000
 chip = "esp32"
 
-[rigs.lab2.cores3]
+[rigs.lab2.s3]
 mac = "AA:BB:CC:DD:EE:FF"
 "#;
 
     #[test]
     fn a_board_is_found_by_rig_and_name() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let b = c.board(Some("bench"), "cores3").expect("defined");
+        let b = c.board(Some("bench"), "s3").expect("defined");
         assert_eq!(b.mac.as_deref(), Some("1C:DB:D4:BA:83:38"));
-        assert_eq!(b.banner.as_deref(), Some("m5stack-core"));
+        assert_eq!(b.banner.as_deref(), Some("my-app"));
     }
 
     #[test]
     fn the_default_rig_is_used_when_none_is_named() {
         let c = Config::parse(SAMPLE).expect("parses");
-        assert_eq!(c.board(None, "cores3").expect("defined").mac.as_deref(), Some("1C:DB:D4:BA:83:38"));
+        assert_eq!(c.board(None, "s3").expect("defined").mac.as_deref(), Some("1C:DB:D4:BA:83:38"));
     }
 
     /// More than one rig is the point — the same board name resolves
@@ -411,8 +411,8 @@ mac = "AA:BB:CC:DD:EE:FF"
     #[test]
     fn two_rigs_can_define_the_same_board_name() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let a = c.board(Some("bench"), "cores3").expect("defined").mac.clone();
-        let b = c.board(Some("lab2"), "cores3").expect("defined").mac.clone();
+        let a = c.board(Some("bench"), "s3").expect("defined").mac.clone();
+        let b = c.board(Some("lab2"), "s3").expect("defined").mac.clone();
         assert_ne!(a, b);
     }
 
@@ -422,21 +422,21 @@ mac = "AA:BB:CC:DD:EE:FF"
     fn an_unknown_board_lists_the_known_ones() {
         let c = Config::parse(SAMPLE).expect("parses");
         let e = c.board(Some("bench"), "cores4").expect_err("not defined");
-        assert!(e.contains("bench.cores3"), "must list what exists: {e}");
-        assert!(e.contains("bench.fire27"), "{e}");
-        assert!(e.contains("lab2.cores3"), "{e}");
+        assert!(e.contains("bench.s3"), "must list what exists: {e}");
+        assert!(e.contains("bench.esp32"), "{e}");
+        assert!(e.contains("lab2.s3"), "{e}");
     }
 
     #[test]
     fn an_unknown_rig_is_named_too() {
         let c = Config::parse(SAMPLE).expect("parses");
-        assert!(c.board(Some("nope"), "cores3").expect_err("no rig").contains("nope"));
+        assert!(c.board(Some("nope"), "s3").expect_err("no rig").contains("nope"));
     }
 
     #[test]
     fn a_mac_board_becomes_a_by_id_path() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let b = c.board(None, "cores3").expect("defined").to_board().expect("addressable");
+        let b = c.board(None, "s3").expect("defined").to_board().expect("addressable");
         assert!(b.port.contains("1C:DB:D4:BA:83:38"), "{}", b.port);
         assert_eq!(b.id, "1C:DB:D4:BA:83:38");
         assert!(!b.port.contains("ttyACM"), "must not be a renumbering index: {}", b.port);
@@ -445,8 +445,8 @@ mac = "AA:BB:CC:DD:EE:FF"
     #[test]
     fn an_explicit_port_board_keeps_its_own_id_and_baud() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let b = c.board(None, "fire27").expect("defined").to_board().expect("addressable");
-        assert_eq!(b.id, "fire27-5864000922");
+        let b = c.board(None, "esp32").expect("defined").to_board().expect("addressable");
+        assert_eq!(b.id, "esp32-5864000922");
         assert_eq!(b.baud, 1_000_000);
         assert!(b.port.contains("CP2104"), "{}", b.port);
     }
@@ -454,7 +454,7 @@ mac = "AA:BB:CC:DD:EE:FF"
     #[test]
     fn a_serial_board_becomes_a_by_id_path() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let b = c.board(None, "korvo1").expect("defined").to_board().expect("addressable");
+        let b = c.board(None, "s31").expect("defined").to_board().expect("addressable");
         assert!(b.port.contains("0080687f0b72f011861dfd9e1045c30f"), "{}", b.port);
         assert!(b.port.contains("CP2102N"), "{}", b.port);
         assert_eq!(b.id, "0080687f0b72f011861dfd9e1045c30f");
@@ -466,31 +466,31 @@ mac = "AA:BB:CC:DD:EE:FF"
     #[test]
     fn a_serial_board_defaults_to_the_console_baud() {
         let c = Config::parse(SAMPLE).expect("parses");
-        assert_eq!(c.board(None, "korvo1").expect("defined").to_board().expect("ok").baud, crate::serial::CONSOLE_BAUD);
+        assert_eq!(c.board(None, "s31").expect("defined").to_board().expect("ok").baud, crate::serial::CONSOLE_BAUD);
     }
 
     #[test]
     fn per_board_flash_settings_override_the_defaults() {
         let c = Config::parse(SAMPLE).expect("parses");
         // A `chip` picks the whole base, not just the `--chip` argument: a
-        // Fire27 must not inherit an ESP32-S3's settings.
-        let f27 = c.board(None, "fire27").expect("defined").to_flash_config().expect("valid");
-        assert_eq!(f27.chip, "esp32");
-        assert_eq!(f27.flash_freq.as_deref(), Some("80mhz"));
-        // …and a board that says nothing keeps the CoreS3 default, including the
+        // A bridged ESP32 must not inherit an ESP32-S3's settings.
+        let esp32 = c.board(None, "esp32").expect("defined").to_flash_config().expect("valid");
+        assert_eq!(esp32.chip, "esp32");
+        assert_eq!(esp32.flash_freq.as_deref(), Some("80mhz"));
+        // …and a board that says nothing keeps the ESP32-S3 default, including the
         // 80 MHz flash clock espflash would otherwise set to 40.
-        let s3 = c.board(None, "cores3").expect("defined").to_flash_config().expect("valid");
+        let s3 = c.board(None, "s3").expect("defined").to_flash_config().expect("valid");
         assert_eq!(s3.chip, "esp32s3");
         assert_eq!(s3.flash_freq.as_deref(), Some("80mhz"));
         // The write rate is a flash setting and comes from the defaults too. A
         // board that says nothing must not fall back to espflash's 115 200.
         assert_eq!(s3.baud, Some(crate::flash::DEFAULT_WRITE_BAUD));
-        assert_eq!(f27.baud, Some(crate::flash::DEFAULT_WRITE_BAUD));
-        // …and a `serial` board that says nothing keeps the Korvo-1 default
-        // rather than silently inheriting the CoreS3's.
-        let k1 = c.board(None, "korvo1").expect("defined").to_flash_config().expect("valid");
-        assert_eq!(k1.chip, "esp32s31");
-        assert_eq!(k1.flash_freq.as_deref(), Some("80mhz"));
+        assert_eq!(esp32.baud, Some(crate::flash::DEFAULT_WRITE_BAUD));
+        // …and a `serial` board that says nothing keeps the CP2102N board default
+        // rather than silently inheriting the ESP32-S3's.
+        let s31 = c.board(None, "s31").expect("defined").to_flash_config().expect("valid");
+        assert_eq!(s31.chip, "esp32s31");
+        assert_eq!(s31.flash_freq.as_deref(), Some("80mhz"));
     }
 
     /// The bridge limits the write rate, not the chip behind it.
@@ -530,32 +530,32 @@ mac = "AA:BB:CC:DD:EE:FF"
         assert!(e.contains("id"), "{e}");
     }
 
-    /// A CoreS3 has a real debug probe on its USB-Serial-JTAG, so it resets
+    /// An ESP32-S3 has a real debug probe on its USB-Serial-JTAG, so it resets
     /// through that by default rather than through the tty's control lines.
     #[test]
     fn a_mac_board_resets_over_the_probe_and_a_port_board_over_the_serial_lines() {
         let c = Config::parse(SAMPLE).expect("parses");
-        let s3 = c.board(None, "cores3").expect("defined").to_board().expect("addressable");
+        let s3 = c.board(None, "s3").expect("defined").to_board().expect("addressable");
         // The probe is NAMED, not left to probe-rs to choose. On a rig with two
         // ESP JTAG probes an unqualified reset can restart the other board.
         assert_eq!(
             s3.reset,
             Reset::ProbeRs { chip: "esp32s3".into(), probe: Some("303a:1001:1C:DB:D4:BA:83:38".into()) }
         );
-        // A Fire27 has no probe, so it resets over its own control lines —
+        // A bridged ESP32 has no probe, so it resets over its own control lines —
         // driven from the held port, NOT by handing the tty to espflash, which
         // would have to release it across the boot it exists to capture.
-        let f27 = c.board(None, "fire27").expect("defined").to_board().expect("addressable");
-        assert_eq!(f27.reset, Reset::SerialLines);
+        let esp32 = c.board(None, "esp32").expect("defined").to_board().expect("addressable");
+        assert_eq!(esp32.reset, Reset::SerialLines);
     }
 
-    /// The Korvo-1's console bridge is a separate chip from the `SoC`, so the
+    /// A CP2102N board's console bridge is a separate chip from the `SoC`, so the
     /// held-line reset is available and is the default for every shape of
     /// entry — not merely the `serial` one.
     #[test]
-    fn every_korvo1_shaped_entry_defaults_to_the_held_line_reset() {
+    fn every_serial_shaped_entry_defaults_to_the_held_line_reset() {
         let c = Config::parse(SAMPLE).expect("parses");
-        assert_eq!(c.board(None, "korvo1").expect("defined").to_board().expect("ok").reset, Reset::SerialLines);
+        assert_eq!(c.board(None, "s31").expect("defined").to_board().expect("ok").reset, Reset::SerialLines);
     }
 
     /// The JTAG route is opt-in and carries its probe selector, so a rig with
@@ -580,7 +580,7 @@ mac = "AA:BB:CC:DD:EE:FF"
         assert_eq!(c.board(Some("r"), "b").expect("defined").to_board().expect("ok").reset, Reset::Espflash);
     }
 
-    /// The escape hatch a Fire27 whose auto-reset circuit this cannot drive
+    /// The escape hatch a bridged ESP32 whose auto-reset circuit this cannot drive
     /// needs — and the reason it is worth naming both routes in the config
     /// rather than inferring one.
     #[test]
@@ -663,7 +663,7 @@ mac = "AA:BB:CC:DD:EE:FF"
     fn an_empty_config_is_valid_and_says_so() {
         let c = Config::parse("").expect("parses");
         assert_eq!(c.known(), "(none)");
-        assert!(c.board(None, "cores3").expect_err("no rig").contains("default_rig"));
+        assert!(c.board(None, "s3").expect_err("no rig").contains("default_rig"));
     }
 
     /// Real TOML, not a subset — the reason this took a dependency. An author
@@ -673,13 +673,13 @@ mac = "AA:BB:CC:DD:EE:FF"
     fn ordinary_toml_spellings_are_accepted() {
         let c = Config::parse(
             "default_rig = 'bench'\n\
-             [rigs.bench.cores3]\n\
+             [rigs.bench.s3]\n\
              mac = '1C:DB:D4:BA:83:38'\n\
              banner = \"\"\"multi\nline\"\"\"\n\
              id = \"esc\\\"aped\"\n",
         )
         .expect("real TOML must parse");
-        let b = c.board(None, "cores3").expect("defined");
+        let b = c.board(None, "s3").expect("defined");
         assert_eq!(b.mac.as_deref(), Some("1C:DB:D4:BA:83:38"));
         assert_eq!(b.banner.as_deref(), Some("multi\nline"));
         assert_eq!(b.id.as_deref(), Some("esc\"aped"));
@@ -688,8 +688,8 @@ mac = "AA:BB:CC:DD:EE:FF"
     /// The inline-table spelling of the same thing, which authors do reach for.
     #[test]
     fn an_inline_table_board_is_accepted() {
-        let c = Config::parse("[rigs.bench]\ncores3 = { mac = \"AA:BB\" }\n").expect("parses");
-        assert_eq!(c.board(Some("bench"), "cores3").expect("defined").mac.as_deref(), Some("AA:BB"));
+        let c = Config::parse("[rigs.bench]\ns3 = { mac = \"AA:BB\" }\n").expect("parses");
+        assert_eq!(c.board(Some("bench"), "s3").expect("defined").mac.as_deref(), Some("AA:BB"));
     }
 
     /// A board given by `mac` is written over its JTAG probe, named by the MAC.

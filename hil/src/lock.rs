@@ -56,7 +56,7 @@
 //!
 //! Measured on this bench 2026-08-25, because the repository asserts it both
 //! ways: a `probe-rs` JTAG reset **with the port held** does *not* lose the
-//! descriptor — a CoreS3's identity is captured straight through one. Whether
+//! descriptor — an ESP32-S3's identity is captured straight through one. Whether
 //! the endpoint also survives a reset with nobody holding it is untested and
 //! does not matter here: either way the lock must not live on a descriptor the
 //! run gives away.

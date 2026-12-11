@@ -427,7 +427,7 @@ fn run(cli: &Cli) -> Result<(), String> {
     let wants_identity = cli.read_identity || cli.expect_image.is_some() || cli.ensure_image.is_some();
     if wants_identity {
         // A console hole is a property of the CAPTURE, not of the image. The
-        // CoreS3's USB-Serial-JTAG ring overruns whenever no reader is attached
+        // ESP32-S3's USB-Serial-JTAG ring overruns whenever no reader is attached
         // — which is exactly the flash/reset gap — so a holed capture says
         // nothing about what the board is running.
         //
@@ -734,7 +734,7 @@ mod cli {
 
     /// Several actions in one invocation is the normal way to drive a run:
     /// ensure the image, wait for bring-up, then capture. Exercised on
-    /// `--serial` too, so a Korvo-1 addressed directly is proven to compose
+    /// `--serial` too, so a CP2102N board addressed directly is proven to compose
     /// the same way a `--mac` board already is.
     #[test]
     fn actions_compose() {

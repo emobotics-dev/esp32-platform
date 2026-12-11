@@ -13,7 +13,7 @@
 //! descriptor.
 //!
 //! One request **with** a data stage puts the endpoint right: measured on two
-//! CoreS3, the port opens in 0.04 s after it and in 5.17 s without it. That is
+//! ESP32-S3, the port opens in 0.04 s after it and in 5.17 s without it. That is
 //! [`complete_a_control_read`], and every probe-rs run ends with it.
 
 use std::{
@@ -128,13 +128,13 @@ pub(crate) mod tests {
         root
     }
 
-    const TWO_CORES3: [(&str, Option<&str>, u32, u32); 3] =
+    const TWO_S3: [(&str, Option<&str>, u32, u32); 3] =
         [("3-7", None, 3, 5), ("3-7.1", Some("24:58:7C:E9:32:48"), 3, 64), ("3-7.2", Some("1C:DB:D4:BA:7D:8C"), 3, 69)];
 
-    /// Two CoreS3 on one hub: each MAC finds its own location, and nothing else does.
+    /// Two ESP32-S3 on one hub: each MAC finds its own location, and nothing else does.
     #[test]
     fn a_device_is_located_by_its_serial_among_its_neighbours() {
-        let bus = usb_devices(&TWO_CORES3);
+        let bus = usb_devices(&TWO_S3);
         assert_eq!(location(&bus, "24:58:7C:E9:32:48").as_deref(), Ok("3-7.1"));
         assert_eq!(location(&bus, "1C:DB:D4:BA:7D:8C").as_deref(), Ok("3-7.2"));
         assert!(location(&bus, "24:58:7C:E9:32:49").is_err(), "an absent board is not guessed at");
@@ -143,7 +143,7 @@ pub(crate) mod tests {
     /// The node is named by bus and device number, three digits each, as usbfs names it.
     #[test]
     fn a_device_node_is_its_bus_and_device_number() {
-        let bus = usb_devices(&TWO_CORES3);
+        let bus = usb_devices(&TWO_S3);
         assert_eq!(node(&bus, "3-7.2"), Ok(PathBuf::from("/dev/bus/usb/003/069")));
         assert!(node(&bus, "3-9").is_err(), "a location nothing is plugged into has no node");
     }

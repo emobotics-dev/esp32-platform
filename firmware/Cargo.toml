@@ -20,7 +20,7 @@ alt = []
 
 [dependencies]
 esp32-platform = { path = "..", features = ["identity"] }
-# The esp-hal family at the fork revision m5stack-core builds with: one source for all chips.
+# The esp-hal family at the emobotics fork revision: one source for all chips.
 esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["unstable"] }
 esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", default-features = false, features = ["critical-section"] }
 nb = "1"

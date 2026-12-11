@@ -196,7 +196,7 @@ impl FlashConfig {
         }
     }
 
-    /// An ESP32-S31, written by espflash at the 80 MHz `korvo1-bsp`'s runner passes.
+    /// An ESP32-S31, written by espflash at the 80 MHz `s31-bsp`'s runner passes.
     #[must_use]
     pub fn esp32s31() -> Self {
         Self { chip: "esp32s31".into(), ..Self::esp32s3() }
@@ -521,19 +521,19 @@ mod tests {
         assert!(want_identity().matched_by(&ident("display", "a30fbf+", "d862a888b3f7")));
     }
 
-    /// oxicharge's `evcc` on a Korvo-1: its descriptor read out of the ELF,
-    /// against the line the platform prints for that same build.
+    /// An application's descriptor as read out of its ELF, against the line
+    /// the platform prints for that same build.
     #[test]
     fn the_line_the_platform_prints_matches_the_descriptor_of_its_build() {
         let want = ExpectedImage {
-            version: "oxichg/evcc/c2/9763b272+".into(),
-            project_name: "evcc".into(),
+            version: "app/main/32s31/9763b272+".into(),
+            project_name: "main".into(),
             sha256_prefix: "2f35ee4b0e2b".into(),
         };
         let sha = [0x2f, 0x35, 0xee, 0x4b, 0x0e, 0x2b].into_iter().chain([0; 26]).collect::<Vec<u8>>();
         let line = esp32_platform::identity::Line {
-            project_name: "evcc",
-            version: "oxichg/evcc/c2/9763b272+",
+            project_name: "main",
+            version: "app/main/32s31/9763b272+",
             app_elf_sha256: sha.as_slice().try_into().expect("32 bytes"),
         };
         let have = identity::from_line(&format!("INFO: {line}")).expect("the platform's line parses");
@@ -627,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cores3_default_pins_the_flash_frequency() {
+    fn the_s3_default_pins_the_flash_frequency() {
         // espflash defaults to 40 MHz; code runs from flash by XIP, so a
         // measurement must not depend on which tool wrote the image.
         assert_eq!(FlashConfig::usb_jtag("m").flash_freq.as_deref(), Some("80mhz"));

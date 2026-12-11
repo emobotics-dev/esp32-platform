@@ -14,7 +14,7 @@ use crate::{
     serial::{self, CONSOLE_BAUD, ControlLines, ControlPort, DrainedSource, LineControl},
 };
 
-/// Ceiling, not an expectation: ~1 s on a healthy CoreS3. The wait returns as
+/// Ceiling, not an expectation: ~1 s on a healthy ESP32-S3. The wait returns as
 /// soon as the port opens, so a generous ceiling is free.
 pub const RETURN_BUDGET: Duration = Duration::from_secs(10);
 
@@ -29,8 +29,8 @@ pub const IDENTITY_GAP: Duration = Duration::from_secs(2);
 /// Fail-loud ceiling, not a latency budget: the line goes out early in the
 /// boot, so reaching this means none is coming.
 ///
-/// **12 s, not 10.** A CoreS3 or Fire27 only ever needed 10 — the identity
-/// line goes out in the first fraction of a second on both. A Korvo-1 at
+/// **12 s, not 10.** An ESP32-S3 or bridged ESP32 only ever needed 10 — the identity
+/// line goes out in the first fraction of a second on both. A CP2102N board at
 /// 115200 baud measured slower: the second-stage bootloader's own chatter is a
 /// real fraction of a second before the application says anything, and PSRAM
 /// calibration runs before the console is even up. One shared budget across
@@ -50,7 +50,7 @@ pub const QUIET_FOR: Duration = Duration::from_millis(150);
 /// saying so.
 pub const QUIESCE_BUDGET: Duration = Duration::from_secs(3);
 
-/// The `by-id` name Linux gives the Korvo-1's onboard console bridge.
+/// The `by-id` name Linux gives a CP2102N board's onboard console bridge.
 ///
 /// udev builds it from the USB descriptors, so it is **stable by
 /// construction** and names the same board whatever `ttyUSB` number the
@@ -178,7 +178,7 @@ pub fn park(board: &Board, lands: Lands) -> Result<(), String> {
     }
 }
 
-/// probe-rs's `--probe` for the CoreS3 whose USB-Serial-JTAG serial is `mac`.
+/// probe-rs's `--probe` for the ESP32-S3 whose USB-Serial-JTAG serial is `mac`.
 #[must_use]
 pub fn esp_jtag_probe(mac: &str) -> String {
     format!("{ESP_JTAG_VID_PID}:{mac}")
@@ -231,13 +231,13 @@ pub(crate) fn check_probe_rs() -> Result<(), String> {
 /// How a board is restarted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reset {
-    /// Over JTAG, through the `probe-rs` CLI — the CoreS3 default. Goes through
+    /// Over JTAG, through the `probe-rs` CLI — the ESP32-S3 default. Goes through
     /// the chip's debug unit, so it does not depend on the serial adapter
     /// honouring RTS/DTR. A subprocess because the `probe-rs` *library* carries
     /// no Espressif targets (see `Cargo.toml`); version-pinned by
     /// [`PROBE_RS_MIN`].
     ///
-    /// The ESP32-S31 also exposes a native USB-Serial-JTAG, so a Korvo-1 rig
+    /// The ESP32-S31 also exposes a native USB-Serial-JTAG, so a CP2102N board
     /// wired to it can use this route too — but it is **not the default there
     /// and not assumed to work**: `probe-rs` gained ESP32-S3 support long
     /// before it will have the S31's, so on that board this is opt-in per
@@ -252,18 +252,18 @@ pub enum Reset {
     },
     /// Over the serial port's `RTS`/`DTR` lines, driven **in this process** on
     /// the descriptor already held. The default for a board with no debug
-    /// probe — which includes every Korvo-1, whose console bridge cannot carry
+    /// probe — which includes every CP2102N board, whose console bridge cannot carry
     /// JTAG at all.
     ///
     /// `espflash reset` pulses the same lines, but as a subprocess it needs the
     /// tty to itself — so [`Reset::Espflash`] must release the port and re-open
     /// into a boot already under way, and the kernel submits no read URBs while
-    /// it is closed. That window is exactly the boot. On a CoreS3 releasing is
-    /// unavoidable; on a Fire27 or a Korvo-1 it is not, because the USB-serial
-    /// bridge is a **separate chip from the `SoC`** — a CP2102N on the Korvo-1
-    /// — and does not reset with it, so the fd stays valid throughout. On
-    /// the Korvo-1 that makes this route strictly better than the
-    /// alternatives: the capture spans the entire boot with no gap at all.
+    /// it is closed. That window is exactly the boot. On an ESP32-S3 releasing is
+    /// unavoidable; behind a USB-serial bridge it is not, because the bridge is a
+    /// **separate chip from the `SoC`** — a CP2102N, a CH340 — and does not
+    /// reset with it, so the fd stays valid throughout. That makes this route
+    /// strictly better than the alternatives: the capture spans the entire boot
+    /// with no gap at all.
     ///
     /// Assumes the standard `esptool` auto-reset circuit (`RTS`→`EN`,
     /// `DTR`→`IO0`, mutually cancelling). If a board lacks it the pulse does
@@ -303,7 +303,7 @@ pub struct Board {
 }
 
 impl Board {
-    /// A CoreS3 over its native USB-Serial-JTAG, addressed by MAC.
+    /// An ESP32-S3 over its native USB-Serial-JTAG, addressed by MAC.
     ///
     /// udev maintains this symlink, so it is **stable by construction**: it
     /// survives the re-enumeration a reset causes and names the same board
@@ -326,11 +326,11 @@ impl Board {
         }
     }
 
-    /// A Korvo-1 over its onboard CP2102N console, addressed by adapter serial.
+    /// A CP2102N board over its onboard CP2102N console, addressed by adapter serial.
     ///
     /// udev maintains this symlink, so it is **stable by construction**: it
     /// names the same board whatever `ttyUSB` number the kernel hands out.
-    /// Unlike a board behind an arbitrary bridge, the Korvo-1's console chip is
+    /// Unlike a board behind an arbitrary bridge, a CP2102N board's console chip is
     /// fixed on the dev board, so its `by-id` name has exactly one shape and
     /// deriving it from one fact is safe — the lock key and the path cannot
     /// disagree, because there is only one of them.
@@ -349,13 +349,13 @@ impl Board {
     }
 
     /// A board at an explicit port — for anything whose `by-id` name this crate
-    /// does not construct (a Fire27 behind its USB-serial bridge, a bench
+    /// does not construct (an ESP32 behind its USB-serial bridge, a bench
     /// adapter). `id` must still be stable; the lock refuses a tty path.
     ///
     /// The port is **not** derived from an adapter serial the way
     /// [`Board::usb_jtag`] derives one from a MAC, and that is deliberate: a
-    /// CoreS3's bridge is on the die and its `by-id` name has exactly one
-    /// shape, whereas M5Stack has shipped ESP32 boards behind more than one
+    /// ESP32-S3's bridge is on the die and its `by-id` name has exactly one
+    /// shape, whereas vendors ship ESP32 boards behind more than one
     /// USB-serial chip — a 1a86 (CH-series) on this bench, a CP2104 elsewhere —
     /// which produce different names for identical hardware.
     /// Guessing which would be a rule that is right until it is silently wrong,
@@ -555,7 +555,7 @@ fn barrier(l: &mut Listener<DrainedSource>) -> Isolation {
 ///
 /// Read that as scoped to the callers here — the ones that have **let go** of
 /// the port. Holding it is a different case and the opposite one: measured
-/// 2026-08-25, a CoreS3's identity is captured straight through a `probe-rs`
+/// 2026-08-25, an ESP32-S3's identity is captured straight through a `probe-rs`
 /// reset on a descriptor opened before it, which is what [`reset_attached`]
 /// relies on and why it does not come this way.
 ///
@@ -815,7 +815,7 @@ pub fn no_panic<S: Source>(l: &Listener<S>, what: &str) -> Result<(), String> {
 /// one — up to `tries` attempts in total, the first not counted as a retry.
 ///
 /// A console hole is a property of *this capture*, not of the image: on the
-/// CoreS3 the ring overruns whenever no reader is attached, which is exactly
+/// ESP32-S3 the ring overruns whenever no reader is attached, which is exactly
 /// the gap a reset opens — so a hole is grounds to reset and read again, not
 /// an immediate failure. Each retry resets through [`reset_attached`], which
 /// draws a fresh capture boundary, so a hole from the boot being re-read past
@@ -1216,7 +1216,7 @@ mod tests {
     #[test]
     fn the_serial_line_reset_pulses_en_low_and_releases_it() {
         let r = Recorder::new();
-        reset_lines_sequence(&r, "fire27").expect("driving a recorder cannot fail");
+        reset_lines_sequence(&r, "esp32").expect("driving a recorder cannot fail");
         assert_eq!(
             r.seen(),
             vec![ControlLines::IDLE, ControlLines::RESET, ControlLines::IDLE],
@@ -1231,7 +1231,7 @@ mod tests {
     #[test]
     fn the_reset_never_asserts_dtr_which_would_boot_into_download_mode() {
         let r = Recorder::new();
-        reset_lines_sequence(&r, "fire27").expect("recorder");
+        reset_lines_sequence(&r, "esp32").expect("recorder");
         assert!(
             r.seen().iter().all(|l| !l.dtr),
             "DTR pulls IO0 low; the board would come up in the ROM downloader, not the app: {:?}",
@@ -1244,7 +1244,7 @@ mod tests {
     #[test]
     fn the_reset_leaves_both_lines_released() {
         let r = Recorder::new();
-        reset_lines_sequence(&r, "fire27").expect("recorder");
+        reset_lines_sequence(&r, "esp32").expect("recorder");
         assert_eq!(r.seen().last().copied(), Some(ControlLines::IDLE), "the chip must be left running");
     }
 
@@ -1253,7 +1253,7 @@ mod tests {
     #[test]
     fn en_is_held_low_long_enough_for_the_chip_to_see_it() {
         let t0 = std::time::Instant::now();
-        reset_lines_sequence(&Recorder::new(), "fire27").expect("recorder");
+        reset_lines_sequence(&Recorder::new(), "esp32").expect("recorder");
         assert!(t0.elapsed() >= EN_LOW_HOLD, "EN must be held for {EN_LOW_HOLD:?}, took {:?}", t0.elapsed());
     }
 
@@ -1267,8 +1267,8 @@ mod tests {
                 Err(std::io::Error::from_raw_os_error(25)) // ENOTTY
             }
         }
-        let e = reset_lines_sequence(&Broken, "fire27").expect_err("must fail");
-        assert!(e.contains("fire27"), "must name the board: {e}");
+        let e = reset_lines_sequence(&Broken, "esp32").expect_err("must fail");
+        assert!(e.contains("esp32"), "must name the board: {e}");
         assert!(e.contains("espflash"), "must offer the fallback route: {e}");
     }
 
@@ -1276,11 +1276,11 @@ mod tests {
     /// handing the port to `espflash`, which would have to release it.
     #[test]
     fn a_port_addressed_board_defaults_to_the_held_line_reset() {
-        assert_eq!(Board::at_port("fire27-586", "/dev/serial/by-id/x", 1_000_000).reset, Reset::SerialLines);
+        assert_eq!(Board::at_port("esp32-586", "/dev/serial/by-id/x", 1_000_000).reset, Reset::SerialLines);
     }
 
     #[test]
-    fn a_cores3_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
+    fn an_s3_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
         let b = Board::usb_jtag("1C:DB:D4:BA:83:38");
         assert!(b.port.starts_with("/dev/serial/by-id/"), "{}", b.port);
         assert!(b.port.contains("1C:DB:D4:BA:83:38"));
@@ -1320,11 +1320,11 @@ mod tests {
         assert!(probe_rs_reset_plan("esp32c6", None, Lands::RomLoader).is_err());
     }
 
-    /// A Korvo-1's console bridge is a separate chip, so the held-line reset
+    /// A CP2102N board's console bridge is a separate chip, so the held-line reset
     /// is available and is the default. Anything that lets go of the port
     /// would be throwing that away.
     #[test]
-    fn a_korvo1_defaults_to_the_held_line_reset() {
+    fn a_cp2102n_board_defaults_to_the_held_line_reset() {
         assert_eq!(Board::cp2102n("0080687f0b72f011861dfd9e1045c30f").reset, Reset::SerialLines);
     }
 
@@ -1332,7 +1332,7 @@ mod tests {
     /// never a tty index — those renumber on replug and would let two runs
     /// claim one board under two names.
     #[test]
-    fn a_korvo1_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
+    fn a_cp2102n_board_is_addressed_by_a_stable_by_id_symlink_never_a_tty_index() {
         let serial = "0080687f0b72f011861dfd9e1045c30f";
         let b = Board::cp2102n(serial);
         assert!(b.port.starts_with("/dev/serial/by-id/"), "{}", b.port);
@@ -1359,13 +1359,13 @@ mod tests {
 
     /// The console runs at the BSP's baud without anyone having to say so.
     #[test]
-    fn a_korvo1_defaults_to_the_console_baud() {
+    fn a_cp2102n_board_defaults_to_the_console_baud() {
         assert_eq!(Board::cp2102n("s").baud, CONSOLE_BAUD);
     }
 
     /// A probe is NAMED, not left to probe-rs to choose: on a rig with two ESP
     /// JTAG probes an unqualified reset can restart the other board. Shared by
-    /// [`Board::usb_jtag`] and available for a Korvo-1 rig wired to its own
+    /// [`Board::usb_jtag`] and available for a CP2102N board wired to its own
     /// USB-Serial-JTAG.
     #[test]
     fn a_jtag_probe_selector_carries_the_espressif_vid_pid() {
@@ -1447,8 +1447,8 @@ pub(crate) mod ontarget {
     ///
     /// A leading `/` means a full path — how a board behind an external bridge
     /// is named, since its by-id name is not derived from either a MAC or an
-    /// adapter serial. Otherwise a colon means a MAC (a CoreS3), and anything
-    /// else a Korvo-1's CP2102N adapter serial — the two shapes never collide,
+    /// adapter serial. Otherwise a colon means a MAC (an ESP32-S3), and anything
+    /// else an onboard CP2102N's adapter serial — the two shapes never collide,
     /// since a MAC's hex octets are colon-separated and an adapter serial is
     /// one unbroken run of hex. Decided by shape rather than a second variable
     /// nobody remembers to set.
@@ -1470,9 +1470,9 @@ pub(crate) mod ontarget {
 
     /// How to write to the board under test.
     ///
-    /// A MAC names a CoreS3 and a bare hex string a Korvo-1, both of whose
+    /// A MAC names an ESP32-S3 and a bare hex string a CP2102N board, both of whose
     /// chips are known. Anything else is addressed by path and could be any
-    /// ESP32, so the chip must be stated — `FlashConfig::usb_jtag(mac)` on a Fire27
+    /// ESP32, so the chip must be stated — `FlashConfig::usb_jtag(mac)` on a bridged ESP32
     /// makes `espflash` refuse with "Chip provided with `-c/--chip` (esp32s3)
     /// does not match the detected chip (esp32)", and only when a write is
     /// finally needed. It refuses rather than mis-writing, so the cost is a
@@ -1485,7 +1485,7 @@ pub(crate) mod ontarget {
         assert!(
             !b.starts_with('/'),
             "ESP32_HIL_CHIP is unset and this board is addressed by path, so its chip cannot be \
-             inferred — set it (e.g. esp32 for a Fire27, esp32s31 for a bench-wired Korvo-1)"
+             inferred — set it (e.g. esp32 for a bridged ESP32, esp32s31 for a bench-wired CP2102N board)"
         );
         if b.contains(':') { FlashConfig::usb_jtag(&b) } else { FlashConfig::esp32s31().behind_cp2102n() }
     }
