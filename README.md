@@ -41,6 +41,10 @@ cargo run --release -p esp32-hil -- --board s3 --ensure-image <ELF> --capture 20
 cargo run --release -p esp32-hil -- --help
 ```
 
+`--send <BYTES>` writes a console command once `--await-boot` has seen the
+board up, and `--capture` records the answer: `--await-boot 'esp32-platform
+firmware' --send m --capture 3 --until 'stack: main'` prints the firmware's report.
+
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
 
