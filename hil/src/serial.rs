@@ -372,19 +372,31 @@ fn watch(dir: &std::path::Path) -> io::Result<std::sync::mpsc::Receiver<()>> {
 pub fn open_when_back(path: &str, baud: u32, budget: Duration) -> Result<DrainedSource, String> {
     let deadline = Instant::now() + budget;
     let dir = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("/dev"));
+    // udev removes `/dev/serial/by-id` with the last USB serial device, so the
+    // watch starts at the nearest directory that exists and descends as the
+    // missing ones are created.
+    let nearest = || dir.ancestors().find(|d| d.is_dir()).unwrap_or_else(|| std::path::Path::new("/"));
+    let watch_at =
+        |d: &std::path::Path| watch(d).map_err(|e| format!("cannot watch {} for {path} to return: {e}", d.display()));
     // Registered BEFORE the first attempt below: otherwise a device that comes
     // back in between is missed and this waits out the whole budget for an
     // event that has already happened.
-    let events = watch(dir).map_err(|e| format!("cannot watch {} for {path} to return: {e}", dir.display()))?;
+    let mut watched = nearest().to_path_buf();
+    let mut events = watch_at(&watched)?;
 
     loop {
+        if watched != nearest() {
+            watched = nearest().to_path_buf();
+            events = watch_at(&watched)?;
+        }
         // Present already, or newly announced: give the driver its bounded
         // settling window before concluding anything.
         let settle = Instant::now() + SETTLE_BUDGET.min(deadline.saturating_duration_since(Instant::now()));
         loop {
             match DrainedSource::open(path, baud) {
                 Ok(src) => return Ok(src),
-                Err(e) if Instant::now() >= settle => {
+                // Absent is not settling: the node's arrival is an event.
+                Err(e) if Instant::now() >= settle || e.kind() == io::ErrorKind::NotFound => {
                     if Instant::now() >= deadline {
                         return Err(format!("{path} never became openable within {budget:?}: {e}"));
                     }
@@ -624,6 +636,49 @@ pub(crate) mod tests {
         let e = SerialSource::openable(&p.to_string_lossy()).expect_err("a regular file is not a port");
         let _ = fs::remove_file(&p);
         assert!(e.contains("not a character device"), "must say why: {e}");
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("hil-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).expect("scratch dir");
+        d
+    }
+
+    /// udev removes `/dev/serial/by-id` with the last USB serial device, so a
+    /// board plugged into an empty bench arrives in a directory that did not
+    /// exist when the wait began.
+    #[test]
+    fn a_board_whose_directory_does_not_exist_yet_is_opened_when_it_arrives() {
+        let root = scratch("arrive");
+        let by_id = root.join("serial").join("by-id");
+        let link = by_id.join("usb-board-if00");
+        let (_controller, pts) = pty();
+        let arrive = {
+            let (by_id, link) = (by_id.clone(), link.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                fs::create_dir_all(&by_id).expect("by-id appears");
+                std::os::unix::fs::symlink(&pts, &link).expect("the board appears");
+            })
+        };
+        let t0 = Instant::now();
+        let got = open_when_back(&link.to_string_lossy(), 115_200, Duration::from_secs(10));
+        arrive.join().unwrap();
+        let _ = fs::remove_dir_all(&root);
+        got.expect("opened on arrival");
+        assert!(t0.elapsed() < Duration::from_secs(5), "woken by the arrival, not the budget: {:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn a_board_that_never_arrives_is_reported_at_the_budget() {
+        let root = scratch("never");
+        let link = root.join("serial").join("by-id").join("usb-board-if00");
+        let t0 = Instant::now();
+        let e = open_when_back(&link.to_string_lossy(), 115_200, Duration::from_millis(400)).err().expect("absent");
+        let _ = fs::remove_dir_all(&root);
+        assert!(t0.elapsed() >= Duration::from_millis(400), "not before the budget: {:?}", t0.elapsed());
+        assert!(e.contains("usb-board-if00"), "must name the port: {e}");
     }
 }
 

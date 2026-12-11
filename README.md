@@ -16,7 +16,7 @@ depend on this crate, so either can change without the other.
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 | `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
 
-Planned, from the code `m5stack-core`, `korvo1-bsp` and `oxicharge` each carry:
+Planned, from the code the board support crates and applications each carry:
 the panic handler, hang detection, the console, heap and PSRAM set-up, stack and
 task measurement, the flash mode and the firmware's identity.
 
@@ -24,8 +24,8 @@ task measurement, the flash mode and the firmware's identity.
 
 `hil/` is `esp32-hil`, a host tool (Linux) and library that claims a board,
 resets it, writes an image only when the board runs another, keeps every byte
-it prints and judges the capture. It is the harness `m5stack-core` and
-`korvo1-bsp` each carried, as one crate. A board is addressed by the USB device
+it prints and judges the capture. It is the harness the board support crates
+each carried, as one crate. A board is addressed by the USB device
 its console is: the chip's own USB-Serial-JTAG, a CP2102N, or any bridge by its
 `by-id` path. Which boards a bench has is in `hil.toml`, see
 [`hil.toml.example`](hil.toml.example).
@@ -41,6 +41,19 @@ Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
 ```sh
 cargo install --locked --git https://github.com/emobotics-dev/esp32-platform.git esp32-hil
 ```
+
+A board that is not on USB yet fails the run at once, naming it.
+`--await-present SECS` waits that long for it instead, woken by its arrival.
+
+### The board lock
+
+A run holds `<lock dir>/<board id>.lock` for its whole duration. The lock dir is
+`--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under a
+directory every container of this host sees. The harnesses the BSPs carried
+before lock in other directories with the same file names, so while one is
+still in use, set its lock-dir variable and `ESP32_HIL_LOCK_DIR` to one path.
+An old harness without such a variable locked in its `--out` directory and
+excludes no other checkout.
 
 ## Firmware identity
 

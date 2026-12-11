@@ -38,7 +38,7 @@ use esp32_hil::{
     identity,
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
-    serial::DrainedSource,
+    serial::{self, DrainedSource},
 };
 
 /// How many hex characters of the content hash are compared.
@@ -284,6 +284,10 @@ struct Cli {
     #[arg(long, value_name = "SUB")]
     banner: Option<String>,
 
+    /// Wait up to this long for a board that is not on USB yet
+    #[arg(long, value_name = "SECS")]
+    await_present: Option<u64>,
+
     /// Directory for transcripts
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
@@ -371,6 +375,22 @@ fn main() -> ExitCode {
     }
 }
 
+/// Open the board's console, waiting up to `await_present` seconds for a board
+/// that is not on USB yet.
+fn attach(board: &Board, await_present: Option<u64>) -> Result<DrainedSource, String> {
+    if let Some(secs) = await_present {
+        return serial::open_when_back(&board.port, board.baud, Duration::from_secs(secs))
+            .map_err(|e| format!("board {}: {e}", board.id));
+    }
+    DrainedSource::open(&board.port, board.baud).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("board {} is not on USB ({}); --await-present SECS waits for it", board.id, board.port)
+        } else {
+            format!("{}: {e}", board.port)
+        }
+    })
+}
+
 #[allow(clippy::too_many_lines, reason = "one linear procedure; splitting it would hide the order that matters")]
 fn run(cli: &Cli) -> Result<(), String> {
     let target = cli.resolve()?;
@@ -404,8 +424,7 @@ fn run(cli: &Cli) -> Result<(), String> {
     // matters.
     let cap = cli.out.join(format!("{}-transcript.log", target.board.id.replace(':', "-")));
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
-    let port = DrainedSource::open(&target.board.port, target.board.baud)
-        .map_err(|e| format!("{}: {e}", target.board.port))?;
+    let port = attach(&target.board, cli.await_present)?;
     let mut l = Listener::new(port).streaming_to(Box::new(sink));
     note(quiet, &format!("esp32-hil: streaming transcript -> {}", cap.display()));
 
@@ -615,6 +634,12 @@ mod cli {
     }
 
     #[test]
+    fn await_present_takes_seconds() {
+        let cli = parse(&["--port", "/dev/x", "--id", "i", "--await-present", "30", "--capture", "1"]).expect("parses");
+        assert_eq!(cli.await_present, Some(30));
+    }
+
+    #[test]
     fn a_board_must_be_addressed_somehow() {
         assert!(parse(&["--read-identity"]).is_err(), "no address must be refused");
     }
@@ -741,5 +766,22 @@ mod cli {
         assert!(
             parse(&["--serial", "abc", "--ensure-image", "app.elf", "--await-boot", "up", "--capture", "20"]).is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod absent_board {
+    use super::{Board, attach, board};
+
+    #[test]
+    fn an_absent_board_is_named_with_the_way_to_wait_for_it() {
+        let board = Board {
+            id: "absent".into(),
+            port: "/dev/serial/by-id/definitely-absent".into(),
+            baud: 115_200,
+            reset: board::Reset::SerialLines,
+        };
+        let e = attach(&board, None).err().expect("absent");
+        assert!(e.contains("absent is not on USB") && e.contains("--await-present"), "{e}");
     }
 }
