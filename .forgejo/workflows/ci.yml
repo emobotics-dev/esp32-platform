@@ -66,15 +66,16 @@ jobs:
       - run: cargo build --release --locked --features ${{ matrix.chip }},alt --target ${{ matrix.target }}
 
   miri:
-    name: Miri (turn's atomics, 32 thread schedules)
+    name: Miri (turn's atomics and stack's raw memory, 32 thread schedules)
     runs-on: [rust, esp32]
     container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
     steps:
       - uses: actions/checkout@v4
       # `turn` is lock-free; this is what checks its atomics for data races and
       # undefined behaviour, over the schedules a host test run never meets.
-      # `turn` only: the crash tests leak on purpose, to lend `'static` memory.
-      - run: cargo +nightly miri test --locked turn
+      # `stack` reads and writes a region through raw pointers. `turn` and `stack`
+      # only: the crash tests leak on purpose, to lend `'static` memory.
+      - run: cargo +nightly miri test --locked -- turn stack
         env:
           MIRIFLAGS: -Zmiri-many-seeds=0..32
       # Isolation off: a `flash` test opens a file it wrote, which Miri refuses.
