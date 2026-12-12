@@ -272,8 +272,13 @@ pub trait SystemMonitor {
                 log::debug!("cpu: thread {id:#x} {us}us");
             }
         }
+        // A line per region: esp-alloc's own display is one record of many lines,
+        // which outgrows the console's line once PSRAM adds a region.
         let heap = esp_alloc::HEAP.stats();
-        log::debug!("heap: {heap}");
+        log::debug!("heap: {} of {} B used, at most {}", heap.current_usage, heap.size, heap.max_usage);
+        for region in heap.region_stats.iter().flatten() {
+            log::debug!("heap: {region}");
+        }
         crate::heap::sample();
         let hw = crate::heap::internal_high_water();
         log::debug!("heap: internal high-water {hw} B");
