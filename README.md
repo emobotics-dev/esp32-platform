@@ -96,9 +96,11 @@ with `esp32-hil --write`, but not verified.
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, all through this crate's console, and takes four console bytes: `v` for
-the identity again, `m` for the monitor's report, `p` to panic, `R` to reset
-itself. A panic resets it, and the next boot reports where it panicked. The `alt` feature builds a
+second, all through this crate's console, and takes five console bytes: `v` for
+the identity again, `m` for the monitor's report, `p` to panic, `f` to log more
+than the console holds, `R` to reset itself. A panic resets it, and the next
+boot reports where it panicked; a flood leaves a loss mark the harness refuses
+a capture for. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and
 `trace` one with the monitor's trace hooks. CI builds all of them.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
-//! takes four console bytes, all through the platform's console. The harness's
+//! takes five console bytes, all through the platform's console. The harness's
 //! on-target tests run against it.
 //!
 //! | Byte | Answer |
@@ -8,6 +8,7 @@
 //! | `v` | the identity line again |
 //! | `m` | the health report: latency, heap, thread stacks, main stack |
 //! | `p` | a panic, reported behind the panic marker |
+//! | `f` | more lines than the console's ring holds, logged without yielding: a marked loss |
 //! | `R` | a software reset |
 #![no_std]
 #![no_main]
@@ -29,6 +30,16 @@ esp32_platform::app_desc!("platform-fw");
 
 /// The line the application prints after its identity: the harness's `--banner`.
 const BANNER: &str = if cfg!(feature = "alt") { "esp32-platform firmware (alt)" } else { "esp32-platform firmware" };
+
+/// Lines `flood` logs: with no yield the drain cannot run, so past the ring's
+/// 4 KiB the console must shed, and mark it.
+const FLOOD_LINES: u32 = 200;
+
+fn flood() {
+    for i in 0..FLOOD_LINES {
+        log::info!("flood {i:03} padding padding padding padding padding");
+    }
+}
 
 /// What the console logs: everything, the monitor's report being `debug`.
 const LOG: &str = "debug";
@@ -89,6 +100,7 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'v')) => identity::log(),
             Either::First(Some(b'm')) => Health.report(),
             Either::First(Some(b'p')) => panic!("asked to on the console"),
+            Either::First(Some(b'f')) => flood(),
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
             Either::First(_) => {}
             Either::Second(()) => {
