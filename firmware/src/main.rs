@@ -158,8 +158,9 @@ async fn main(spawner: Spawner) -> ! {
     // First, before `esp_hal::init` routes an interrupt onto the stack.
     esp32_platform::stack::paint_main_stack();
     let p = esp_hal::init(esp_hal::Config::default());
+    // The console reports the mode reached.
     #[cfg(not(feature = "esp32"))]
-    let fetch = esp32_platform::flash::raise_to_qio();
+    let _ = esp32_platform::flash::raise_to_qio();
     esp32_platform::init_heap_sized!(reclaimed: RECLAIMED_BYTES, dram: HEAP_BYTES);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
     let crumb = console::take_panic_breadcrumb();
@@ -173,8 +174,6 @@ async fn main(spawner: Spawner) -> ! {
     identity::log();
     log::info!("{BANNER}");
     log::info!("reset: {:?}", esp_hal::system::reset_reason());
-    #[cfg(not(feature = "esp32"))]
-    log::info!("flash: {}", fetch.as_str());
     if psram_check(p.PSRAM) {
         log::info!("psram: ok");
     } else {

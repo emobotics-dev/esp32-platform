@@ -75,6 +75,19 @@ pub fn raise_to_qio() -> FlashFetch {
     fetch_mode()
 }
 
+/// Log the mode the cache fetches in: a warning unless QIO, which nothing else
+/// shows. The console's drain calls it when it starts, so an image that never
+/// raised the flash says so at boot instead of only running slower.
+pub fn report() {
+    match fetch_mode() {
+        FlashFetch::Qio => log::info!("flash: fetch mode qio"),
+        mode => log::warn!(
+            "flash: fetch mode {}, not qio: code outside IRAM runs slower; call flash::raise_to_qio() after esp_hal::init",
+            mode.as_str()
+        ),
+    }
+}
+
 /// Flash status-register commands, as JEDEC parts take them.
 const RDSR: u8 = 0x05;
 const RDSR2: u8 = 0x35;

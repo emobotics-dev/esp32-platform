@@ -30,7 +30,7 @@ step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmwar
 echo "== boot"
 t=$(ls "$out"/ensure/*transcript.log | tail -1)
 want=("psram: ok" "app core: up on AppCpu" "[wdt] armed")
-[ "$chip" = esp32 ] || want+=("flash: qio")
+[ "$chip" = esp32 ] || want+=("flash: fetch mode qio")
 for line in "${want[@]}"; do
   grep -aqF "$line" "$t" && echo "boot: $line" || { echo "boot: no \"$line\" in $t"; echo STOPPED; exit 1; }
 done

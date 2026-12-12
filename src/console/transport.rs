@@ -167,6 +167,10 @@ async fn mark<O: Out>(out: &mut O, what: &str, bytes: u32) {
 /// A mark goes to `out`, not the ring, so it cannot itself be lost, and only
 /// at a line start, so it never splits a line.
 async fn drain<O: Out>(mut out: O) {
+    // Here, not in `install`: the drain first runs once `main` awaits, after
+    // the identity line that opens a boot.
+    #[cfg(all(feature = "flash", any(feature = "esp32s3", feature = "esp32s31")))]
+    crate::flash::report();
     let mut scratch = [0u8; 256];
     let mut dropped: u32 = 0;
     let mut shed: u32 = 0;
