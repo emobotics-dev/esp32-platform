@@ -13,6 +13,12 @@
 //! - [`stack`]: stacks painted before use and read as a high-water mark: a second core's and the main one.
 //! - `monitor` (feature `monitor`): scheduling latency, heap regions and stacks, reported.
 //! - `heap` (feature `monitor`): how full the global heap's internal regions got.
+//! - `flash` (feature `flash`): the flash raised to QIO, whichever bootloader was written.
+//! - `mem` (features `heap`, `psram`): the global heap's DRAM regions, PSRAM, DMA-safe buffers.
+//! - `app_core` (feature `app-core`): an executor on the second core.
+//! - `watchdog` (feature `watchdog`): the RTC watchdog, fed by an executor.
+//! - `aes` (feature `aes`): one-block AES-128 on the accelerator.
+//! - [`must_spawn!`]: spawn a task or panic, naming it.
 
 #![cfg_attr(not(test), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
@@ -20,19 +26,48 @@
 #![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
 // The console's drain is an embassy task, whose `nightly` macro names its future so.
 #![cfg_attr(all(target_os = "none", feature = "console"), feature(impl_trait_in_assoc_type))]
+// `mem::PsramSafe`: an auto trait with a negative impl for `Atomic<T>`.
+#![cfg_attr(feature = "psram", feature(auto_traits, negative_impls, generic_atomic))]
 
 // Feature-only: `rtos-trace` turns on esp-rtos's scheduler hooks, which
 // `monitor` implements; nothing here names esp-rtos.
 #[cfg(feature = "rtos-trace")]
 use esp_rtos as _;
 
+#[cfg(feature = "aes")]
+pub mod aes;
+#[cfg(feature = "app-core")]
+pub mod app_core;
 pub mod console;
 pub mod crash;
+#[cfg(all(feature = "flash", any(feature = "esp32s3", feature = "esp32s31")))]
+pub mod flash;
 #[cfg(feature = "monitor")]
 pub mod heap;
 pub mod identity;
+#[cfg(feature = "heap")]
+pub mod mem;
 #[cfg(feature = "monitor")]
 pub mod monitor;
 pub mod stack;
 pub mod trng;
 pub mod turn;
+#[cfg(feature = "watchdog")]
+pub mod watchdog;
+
+// For `init_heap_sized!`, which names them at the caller's site.
+// Link-only: the reclaimed region `init_heap_sized!` takes needs the bootloader crate.
+#[cfg(feature = "heap")]
+use esp_bootloader_esp_idf as _;
+#[cfg(feature = "heap")]
+#[doc(hidden)]
+pub use {esp_alloc, esp_hal};
+
+/// Spawn `$task` on `$spawner`, panicking with its name if the task's pool is
+/// full: embassy-executor 0.10 dropped `Spawner::must_spawn`.
+#[macro_export]
+macro_rules! must_spawn {
+    ($spawner:expr, $task:expr) => {
+        $spawner.spawn($task.unwrap_or_else(|e| ::core::panic!(concat!("spawn ", stringify!($task), ": {:?}"), e)))
+    };
+}

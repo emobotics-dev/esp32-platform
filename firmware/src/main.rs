@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
-//! takes five console bytes, all through the platform's console. The harness's
+//! takes seven console bytes, all through the platform's console. The harness's
 //! on-target tests run against it. The ESP32-S3 image is a CoreS3's, power path included.
+//!
+//! At boot it raises the flash to QIO (ESP32-S3, ESP32-S31), splits PSRAM and
+//! checks it, starts an executor on the second core, and arms the RTC watchdog,
+//! each with a line the board pass looks for.
 //!
 //! | Byte | Answer |
 //! |---|---|
@@ -10,6 +14,8 @@
 //! | `p` | a panic, reported behind the panic marker |
 //! | `f` | more lines than the console's ring holds, logged without yielding: a marked loss |
 //! | `R` | a software reset |
+//! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
+//! | `w` | the executor wedged: the RTC watchdog's reset |
 #![no_std]
 #![no_main]
 #![feature(impl_trait_in_assoc_type)]
@@ -17,7 +23,13 @@
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::timer::timg::TimerGroup;
+use esp_hal::{
+    interrupt::Priority,
+    psram::PsramConfig,
+    rtc_cntl::Rtc,
+    system::{Cpu, Stack},
+    timer::timg::TimerGroup,
+};
 use esp32_platform::{
     console::{self, markers::PREV_PANIC},
     identity,
@@ -46,6 +58,73 @@ const LOG: &str = "debug";
 
 /// The global heap: the monitor reports it, and esp-rtos keeps its task stacks there.
 const HEAP_BYTES: usize = 48 * 1024;
+/// The heap region reclaimed from the ROM's stack, which the S31 keeps smaller.
+const RECLAIMED_BYTES: usize = if cfg!(feature = "esp32s31") { 8 * 1024 } else { 32 * 1024 };
+
+/// PSRAM kept private by the split, as an application's foreign allocator would.
+const PSRAM_PRIVATE: usize = 64 * 1024;
+/// What the PSRAM check writes and reads back, in each half.
+const PSRAM_PROBE: usize = 4096;
+
+/// The pattern byte for `i`: not a constant, so a stuck line shows.
+fn pattern(i: usize) -> u8 {
+    u8::try_from(i % 251).unwrap_or(0)
+}
+
+/// Split PSRAM and check both halves read back what was written.
+fn psram_check(psram: esp_hal::peripherals::PSRAM<'static>) -> bool {
+    let Ok(split) = esp32_platform::mem::psram_split(psram, PsramConfig::default(), PSRAM_PRIVATE) else {
+        return false;
+    };
+    for (i, b) in split.private[..PSRAM_PROBE].iter_mut().enumerate() {
+        b.write(pattern(i));
+    }
+    let mut global = esp32_platform::mem::psram_buffer(PSRAM_PROBE);
+    for (i, b) in global.iter_mut().enumerate() {
+        *b = pattern(i);
+    }
+    // SAFETY: every byte read was written above.
+    let private_ok =
+        split.private[..PSRAM_PROBE].iter().enumerate().all(|(i, b)| unsafe { b.assume_init() } == pattern(i));
+    let global_ok = global.iter().enumerate().all(|(i, &b)| b == pattern(i));
+    private_ok && global_ok && esp32_platform::mem::external_free() > 0
+}
+
+/// FIPS-197, appendix C.1: AES-128.
+const AES_KEY: [u8; 16] = *b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f";
+const AES_PLAIN: [u8; 16] = *b"\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb\xcc\xdd\xee\xff";
+const AES_CIPHER: [u8; 16] = *b"\x69\xc4\xe0\xd8\x6a\x7b\x04\x30\xd8\xcd\xb7\x80\x70\xb4\xc5\x5a";
+
+/// The known answer, both ways.
+fn aes_check(aes: &mut esp32_platform::aes::Aes128<'_>) {
+    let mut block = AES_PLAIN;
+    aes.encrypt_block(&AES_KEY, &mut block);
+    let encrypted = block == AES_CIPHER;
+    aes.decrypt_block(&AES_KEY, &mut block);
+    if encrypted && block == AES_PLAIN {
+        log::info!("aes: ok");
+    } else {
+        log::error!("aes: wrong answer {block:02x?}");
+    }
+}
+
+/// The second core's stack.
+const APP_CORE_STACK: usize = 8192;
+static APP_STACK: static_cell::StaticCell<Stack<APP_CORE_STACK>> = static_cell::StaticCell::new();
+
+#[embassy_executor::task]
+async fn app_core_hello() {
+    log::info!("app core: up on {:?}", Cpu::current());
+}
+
+/// How long the RTC watchdog waits unfed, and how often it is fed.
+const WDT_TIMEOUT: Duration = Duration::from_secs(4);
+const WDT_FEED: Duration = Duration::from_secs(1);
+
+#[embassy_executor::task]
+async fn watchdog(rtc: Rtc<'static>) -> ! {
+    esp32_platform::watchdog::feed_loop(rtc, WDT_TIMEOUT, WDT_FEED).await
+}
 
 /// The monitor's application half: the thread stacks the esp-rtos fork reports.
 struct Health;
@@ -79,7 +158,9 @@ async fn main(spawner: Spawner) -> ! {
     // First, before `esp_hal::init` routes an interrupt onto the stack.
     esp32_platform::stack::paint_main_stack();
     let p = esp_hal::init(esp_hal::Config::default());
-    esp_alloc::heap_allocator!(size: HEAP_BYTES);
+    #[cfg(not(feature = "esp32"))]
+    let fetch = esp32_platform::flash::raise_to_qio();
+    esp32_platform::init_heap_sized!(reclaimed: RECLAIMED_BYTES, dram: HEAP_BYTES);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
     let crumb = console::take_panic_breadcrumb();
     // Before the first line: setting UART0 up garbles what is still leaving its FIFO.
@@ -91,10 +172,27 @@ async fn main(spawner: Spawner) -> ! {
     m5stack_core::board::cores3::configure_power_path(p.I2C0, p.GPIO12, p.GPIO11);
     identity::log();
     log::info!("{BANNER}");
+    log::info!("reset: {:?}", esp_hal::system::reset_reason());
+    #[cfg(not(feature = "esp32"))]
+    log::info!("flash: {}", fetch.as_str());
+    if psram_check(p.PSRAM) {
+        log::info!("psram: ok");
+    } else {
+        log::error!("psram: check failed");
+    }
+    let _app_core = esp32_platform::app_core::run_app_core(
+        p.CPU_CTRL,
+        p.FROM_CPU_INTR2,
+        APP_STACK.init(Stack::new()),
+        Priority::Priority1,
+        |spawner| esp32_platform::must_spawn!(spawner, app_core_hello()),
+    );
+    esp32_platform::must_spawn!(spawner, watchdog(Rtc::new(p.RTC_TIMER)));
+    let mut aes = esp32_platform::aes::Aes128::new(p.AES);
     if let Some(crumb) = crumb {
         log::warn!("{PREV_PANIC} {crumb}");
     }
-    spawner.spawn(latency_probe().expect("one latency probe"));
+    esp32_platform::must_spawn!(spawner, latency_probe());
     drop(esp_rtos::thread::ThreadSpawner::new(RESIDENT_STACK).with_name("resident").spawn(resident));
 
     let mut ticks = 0u32;
@@ -106,6 +204,10 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'p')) => panic!("asked to on the console"),
             Either::First(Some(b'f')) => flood(),
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
+            Either::First(Some(b'e')) => aes_check(&mut aes),
+            Either::First(Some(b'w')) => loop {
+                core::hint::spin_loop();
+            },
             Either::First(_) => {}
             Either::Second(()) => {
                 ticks += 1;

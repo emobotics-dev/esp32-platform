@@ -27,15 +27,15 @@ expect_used = "warn"
 # The crash markers a firmware prints, defined once.
 esp32-platform = { path = ".." }
 # A command line and a config file a person writes are commodities, not hand-rolled.
-clap = { version = "4.6.5", features = ["derive"] }
-serde = { version = "1.0.229", features = ["derive"] }
-toml = "1.1.4"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
 # TIOCMGET/TIOCMSET on the port already held, and flock, which a killed run releases.
-libc = "0.2.180"
+libc = "0.2.191"
 # termios, to make a port raw in the call that follows its open; poll, to see it hung up.
 nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }
 # A USB device coming back after a reset, as an event: the raw fd, no async stream.
-inotify = { version = "0.11.4", default-features = false }
+inotify = { version = "0.11.5", default-features = false }
 
 [dev-dependencies]
 # `poll`, to read back what a test's pseudo-terminal echoes without blocking.

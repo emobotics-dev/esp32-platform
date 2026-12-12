@@ -36,18 +36,34 @@ console = [
 ]
 # The `#[panic_handler]`, printing through the console. One crate in a binary may define it.
 panic-handler = ["console"]
+# The flash raised to QIO whichever bootloader was written (`flash`): ESP32-S3 and ESP32-S31.
+flash = ["dep:esp-hal", "dep:critical-section"]
+# The global heap's DRAM regions and DMA-safe buffers (`mem`).
+heap = ["dep:esp-alloc", "dep:esp-hal", "dep:allocator-api2", "dep:esp-bootloader-esp-idf"]
+# External PSRAM, private or partly on the global heap (`mem`). Needs opt-level > 0.
+psram = ["heap"]
+# Work on the second core, on its own executor (`app_core`).
+app-core = ["dep:esp-hal", "dep:esp-rtos", "esp-rtos/embassy", "dep:embassy-executor"]
+# The RTC watchdog, fed by an executor it resets the chip for (`watchdog`).
+watchdog = ["dep:esp-hal", "dep:embassy-time"]
+# One-block AES-128 on the accelerator (`aes`).
+aes = ["dep:esp-hal"]
 esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
 esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
 esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-sync?/esp32s31"]
 
 [dependencies]
+# `mem`'s allocator-typed buffers. 0.3: the version esp-alloc implements `Allocator` for.
+allocator-api2 = { version = "0.3.0", optional = true, default-features = false, features = ["alloc"] }
 # `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
 atomic-waker = { version = "1.1.2", default-features = false }
+# `flash`'s switch runs with interrupts off.
+critical-section = { version = "1.2", optional = true }
 embassy-executor = { version = "0.10.0", optional = true, default-features = false }
 # `select`: the USB drain waits for new lines or for the port, whichever comes.
 embassy-futures = { version = "0.1.2", optional = true }
 embassy-sync = "0.8"
-embassy-time = { version = "0.5.1", optional = true }
+embassy-time = { version = "0.5.2", optional = true }
 # The crates.io releases, so they unify with the ones the application's esp-hal patch provides.
 esp-alloc = { version = "0.11.0", optional = true, default-features = false }
 esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
@@ -57,13 +73,13 @@ esp-hal = { version = "1.2", optional = true, features = ["unstable"] }
 esp-sync = { version = "0.3", optional = true }
 embedded-io-async = { version = "0.7", optional = true }
 # The breadcrumb's words: esp-hal lets these persist in RTC memory.
-portable-atomic = { version = "1", optional = true, default-features = false }
-heapless = "0.9"
-log = "0.4"
-rtos-trace = { version = "0.2.0", optional = true }
+portable-atomic = { version = "1.15", optional = true, default-features = false }
+heapless = "0.9.4"
+log = "0.4.35"
+rtos-trace = { version = "0.2.1", optional = true }
 
 [dev-dependencies]
-critical-section = { version = "1", features = ["std"] }
+critical-section = { version = "1.2", features = ["std"] }
 
 [lints.rust]
 warnings = "deny"

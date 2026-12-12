@@ -7,7 +7,8 @@ application. Pins, displays and power chips are a BSP's. What an application
 does with a crash or a measurement is the application's.
 
 An application depends on this crate and on its board's BSP. A BSP does not
-depend on this crate, so either can change without the other.
+depend on this crate, so either can change without the other. A BSP's examples
+are applications, and take it as a dev-dependency.
 
 | Module | What |
 |---|---|
@@ -18,9 +19,17 @@ depend on this crate, so either can change without the other.
 | `stack` | Stacks painted before use and read as a high-water mark: a second core's, skipping what esp-hal parks at its bottom, and the main one (`paint_main_stack`, first thing in `main`) |
 | `monitor` | Feature `monitor`: scheduling latency, heap regions, thread and main stacks, reported. `exec-trace` times every executor poll, `rtos-trace` accounts each thread's CPU time |
 | `heap` | Feature `monitor`: the global heap's internal regions' high-water mark, sampled where the peak plausibly is |
+| `flash` | Feature `flash`, ESP32-S3 and ESP32-S31: the flash raised to QIO whichever bootloader was written, and the fetch mode read back |
+| `mem` | Feature `heap`: `init_heap_sized!` for the DRAM regions at the board's sizes, DMA-safe buffers, free bytes. `psram`: PSRAM mapped private or split onto the global heap, atomics kept out of it at compile time. Needs opt-level > 0 |
+| `app_core` | Feature `app-core`: an esp-rtos executor started on the second core |
+| `watchdog` | Feature `watchdog`: the RTC watchdog, fed by the executor whose wedging resets the chip |
+| `aes` | Feature `aes`: one-block AES-128 on the accelerator |
+
+`must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
+linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`linker-check/`).
 
 Planned, from the code the board support crates and applications each carry:
-hang detection, heap and PSRAM set-up, and the flash mode.
+hang detection.
 
 `monitor`'s warning bar for a late wakeup or a long poll is 5 ms;
 `ESP32_PLATFORM_LATENCY_WARN_US` at build time sets another.
@@ -100,9 +109,12 @@ with `esp32-hil --write`, but not verified.
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, all through this crate's console, and takes five console bytes: `v` for
-the identity again, `m` for the monitor's report, `p` to panic, `f` to log more
-than the console holds, `R` to reset itself. A panic resets it, and the next
+second, all through this crate's console. At boot it raises the flash to QIO,
+splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
+It takes seven console bytes: `v` for the identity again, `m` for the
+monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
+reset itself, `e` for AES's known answer, `w` to wedge its executor until the
+watchdog resets it. A panic resets it, and the next
 boot reports where it panicked; a flood leaves a loss mark the harness refuses
 a capture for. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and
@@ -125,9 +137,10 @@ ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> 
 ```
 
 `tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
-one chip: it builds both images, writes and replaces them, takes the monitor's
-report, then a flood the harness must refuse and a panic whose breadcrumb the
-next boot must report, and ends with those tests. Its captures land in
+one chip: it builds both images, writes and replaces them, checks the boot's
+lines, takes AES's answer and the monitor's report, then a flood the harness
+must refuse, a panic whose breadcrumb the next boot must report and a wedge the
+watchdog must reset, and ends with those tests. Its captures land in
 `work/hil/firmware-<board>/`.
 
 ## License

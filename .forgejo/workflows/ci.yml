@@ -42,9 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings
       # A dependency's lints are not reported, so the firmware's build does not lint this.
-      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,psram,app-core,watchdog,aes,${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
       # The host's rustdoc does not see what exists on a chip only.
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc -Zbuild-std=core,alloc --locked --no-deps --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,${{ matrix.chip }} --target ${{ matrix.target }}
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc -Zbuild-std=core,alloc --locked --release --no-deps --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,psram,app-core,watchdog,aes,${{ matrix.chip }} --target ${{ matrix.target }}
 
   firmware:
     name: Firmware (${{ matrix.chip }})
