@@ -654,7 +654,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "esp-alloc"
 version = "0.11.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "allocator-api2",
  "cfg-if",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "esp-bootloader-esp-idf"
 version = "0.6.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "esp-config",
@@ -687,7 +687,7 @@ dependencies = [
 [[package]]
 name = "esp-config"
 version = "0.8.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
@@ -699,7 +699,7 @@ dependencies = [
 [[package]]
 name = "esp-hal"
 version = "1.2.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "bitfield",
  "bytemuck",
@@ -765,7 +765,7 @@ dependencies = [
 [[package]]
 name = "esp-hal-procmacros"
 version = "0.23.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "object",
@@ -779,24 +779,12 @@ dependencies = [
 [[package]]
 name = "esp-metadata-generated"
 version = "0.6.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
-
-[[package]]
-name = "esp-println"
-version = "0.18.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
-dependencies = [
- "document-features",
- "esp-metadata-generated",
- "esp-sync",
- "log",
- "portable-atomic",
-]
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 
 [[package]]
 name = "esp-riscv-rt"
 version = "0.15.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "riscv",
@@ -806,7 +794,7 @@ dependencies = [
 [[package]]
 name = "esp-rom-sys"
 version = "0.1.5"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
@@ -818,7 +806,7 @@ dependencies = [
 [[package]]
 name = "esp-rtos"
 version = "0.4.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "allocator-api2",
  "defmt",
@@ -843,7 +831,7 @@ dependencies = [
 [[package]]
 name = "esp-sync"
 version = "0.3.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "embassy-sync 0.6.2",
@@ -868,13 +856,18 @@ version = "0.1.0"
 dependencies = [
  "atomic-waker",
  "embassy-executor",
+ "embassy-futures",
  "embassy-sync 0.8.0",
  "embassy-time",
+ "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-bootloader-esp-idf",
+ "esp-hal",
  "esp-rtos",
+ "esp-sync",
  "heapless 0.9.4",
  "log",
+ "portable-atomic",
  "rtos-trace",
 ]
 
@@ -895,7 +888,6 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-hal",
- "esp-println",
  "esp-rtos",
  "esp32-platform",
  "esp32-platform-build",
@@ -2067,7 +2059,7 @@ dependencies = [
 [[package]]
 name = "xtensa-lx"
 version = "0.13.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "critical-section",
 ]
@@ -2075,7 +2067,7 @@ dependencies = [
 [[package]]
 name = "xtensa-lx-rt"
 version = "0.23.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "document-features",
  "xtensa-lx",
@@ -2085,7 +2077,7 @@ dependencies = [
 [[package]]
 name = "xtensa-lx-rt-proc-macros"
 version = "0.5.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
+source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=72d6ccb6341dfbc9116850968851f1c95771c95b#72d6ccb6341dfbc9116850968851f1c95771c95b"
 dependencies = [
  "proc-macro2",
  "quote",

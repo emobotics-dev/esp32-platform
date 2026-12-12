@@ -3,7 +3,9 @@
 //! `esp32-platform`'s constants, under the names this crate reads them by.
 
 pub use esp32_platform::{
-    console::markers::{DROP as CONSOLE_DROP, IDENTITY, TRUNC as CONSOLE_TRUNC},
+    console::markers::{
+        DROP as CONSOLE_DROP, IDENTITY, SHED as CONSOLE_SHED, TRUNC as CONSOLE_TRUNC, UNREAD as CONSOLE_UNREAD,
+    },
     crash::markers::PANIC,
 };
 

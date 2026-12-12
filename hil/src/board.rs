@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::{
     identity::{self, Identity},
     listen::{Listener, Outcome, Source},
-    markers::{CONSOLE_DROP, CONSOLE_TRUNC, PANIC, ROM_NO_IMAGE},
+    markers::{CONSOLE_DROP, CONSOLE_SHED, CONSOLE_TRUNC, CONSOLE_UNREAD, PANIC, ROM_NO_IMAGE},
     serial::{self, CONSOLE_BAUD, ControlLines, ControlPort, DrainedSource, LineControl},
 };
 
@@ -780,7 +780,9 @@ pub fn read_identity<S: Source>(
 /// a caller can quote it.
 #[must_use]
 pub fn console_hole<S: Source>(l: &Listener<S>) -> Option<String> {
-    first_marker_line(l, CONSOLE_DROP)
+    let hay = String::from_utf8_lossy(l.fresh_bytes());
+    let at = [CONSOLE_DROP, CONSOLE_SHED, CONSOLE_UNREAD].iter().filter_map(|m| hay.find(m)).min()?;
+    Some(hay[at..].lines().next().unwrap_or_default().trim().to_string())
 }
 
 /// The ROM's line saying flash holds no image it can start, if this capture has one.
@@ -861,11 +863,20 @@ fn first_marker_line<S: Source>(l: &Listener<S>, marker: &str) -> Option<String>
 pub fn hole_result(what: &str, marker: Option<&str>) -> Result<(), String> {
     match marker {
         None => Ok(()),
-        Some(line) => Err(format!(
-            "{what}: the board's console ring overran and discarded output — {line}\n\
-             The ring overwrites the OLDEST bytes, so the earliest lines (the identity) are the \
-             ones lost. Nothing may be concluded from this capture."
-        )),
+        Some(line) => {
+            let lost = if line.starts_with(CONSOLE_SHED) {
+                "the board's console shed whole lines it had no room for — {line}\n\
+                 Every line after the mark up to the next one is missing."
+            } else if line.starts_with(CONSOLE_UNREAD) {
+                "the board's console dropped lines no host read off its USB port — {line}\n\
+                 The oldest lines of that stretch are the ones lost."
+            } else {
+                "the board's console ring overran and discarded output — {line}\n\
+                 The ring overwrites the OLDEST bytes, so the earliest lines (the identity) are the \
+                 ones lost."
+            };
+            Err(format!("{what}: {} Nothing may be concluded from this capture.", lost.replace("{line}", line)))
+        }
     }
 }
 
@@ -1127,6 +1138,34 @@ mod tests {
         assert!(e.contains("overran"), "{e}");
         assert!(e.contains("512B"), "must quote the marker so the size is visible: {e}");
         assert!(e.contains("OLDEST"), "must say which end was lost: {e}");
+    }
+
+    /// A full ring refuses whole lines: the gap is as real as an overrun.
+    #[test]
+    fn a_capture_with_shed_lines_refuses_to_support_a_conclusion() {
+        let mut l = Listener::new(Scripted::new(&[&boot(ID_LINE), &format!("{CONSOLE_SHED} 900B]\n")]));
+        let _ = read_identity(&mut l, Some(BANNER), SHORT);
+        let _ = l.wait_for("\u{0}no-such-pattern", SHORT);
+        let e = no_holes(&l, "board X").expect_err("shed lines must veto");
+        assert!(e.contains("shed whole lines") && e.contains("900B"), "{e}");
+    }
+
+    /// Lines no host read off a USB port are gone from the capture too.
+    #[test]
+    fn a_capture_with_unread_lines_refuses_to_support_a_conclusion() {
+        let mut l = Listener::new(Scripted::new(&[&format!("{CONSOLE_UNREAD} 64B]\n"), &boot(ID_LINE)]));
+        let _ = read_identity(&mut l, Some(BANNER), SHORT);
+        let e = no_holes(&l, "board X").expect_err("unread lines must veto");
+        assert!(e.contains("no host read") && e.contains("64B"), "{e}");
+    }
+
+    /// Of several holes, the first is the one quoted.
+    #[test]
+    fn the_earliest_hole_is_the_one_reported() {
+        let both = format!("{CONSOLE_SHED} 1B]\n{CONSOLE_DROP} 2B]\n");
+        let mut l = Listener::new(Scripted::new(&[&both]));
+        let _ = l.wait_for("\u{0}no-such-pattern", SHORT);
+        assert_eq!(console_hole(&l).as_deref(), Some(format!("{CONSOLE_SHED} 1B]").as_str()));
     }
 
     #[test]

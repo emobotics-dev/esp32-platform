@@ -5,7 +5,7 @@
 //! an application. An application depends on this and on its board's BSP; a BSP
 //! does not depend on this.
 //!
-//! - [`console`]: the markers a board's console prints for a host to judge a capture by.
+//! - [`console`]: the `log` backend, drained to the board's port, and the panic print (feature `console`); its markers.
 //! - [`crash`]: the crashes a board survived, kept until someone has seen them.
 //! - [`identity`]: the image's descriptor and the one line it names itself by.
 //! - [`turn`]: turns at one resource, first come first served, for a fixed set of users.
@@ -18,6 +18,8 @@
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 #![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
+// The console's drain is an embassy task, whose `nightly` macro names its future so.
+#![cfg_attr(all(target_os = "none", feature = "console"), feature(impl_trait_in_assoc_type))]
 
 // Feature-only: `rtos-trace` turns on esp-rtos's scheduler hooks, which
 // `monitor` implements; nothing here names esp-rtos.
