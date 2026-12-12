@@ -14,7 +14,7 @@ use super::{
     context::Claimed,
     crumb::{self, Crumb},
     queue::with_ring,
-    transport::{port, wait_sent, write_backlog_by_register, write_by_register},
+    transport::{port, wait_sent, write_by_register, write_port_by_register},
 };
 use crate::crash::markers::PANIC;
 
@@ -111,20 +111,23 @@ fn record(info: &core::panic::PanicInfo<'_>) {
     let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
 }
 
-/// Write out the backlog and the ring by register, then wait for the reset.
+/// Write out what the port has not taken by register, then wait for the reset.
+/// A USB port reads at its own cursor; any other takes the drain's bytes.
 #[inline(never)]
 fn drain() -> ! {
     let port = port();
-    write_backlog_by_register(port);
-    let _ = CHUNK.with(|chunk| {
-        loop {
-            let n = with_ring(|r| r.read_and_consume(chunk)).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            write_by_register(port, chunk.get(..n).unwrap_or(&[]));
-        }
-    });
+    let _ = write_port_by_register(port)
+        || CHUNK
+            .with(|chunk| {
+                loop {
+                    let n = with_ring(|r| r.read_and_consume(chunk)).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    write_by_register(port, chunk.get(..n).unwrap_or(&[]));
+                }
+            })
+            .is_some();
     wait_sent(port);
     halt()
 }

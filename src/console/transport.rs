@@ -107,6 +107,7 @@ pub fn install(spawner: Spawner, transport: Transport, filter: &'static str) -> 
         #[cfg(feature = "esp32s3")]
         Transport::UsbSerialJtag(usb) => {
             let (rx, tx) = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(usb).into_async().split();
+            let _ = with_ring(super::ring::Ring::attach_port);
             spawner.spawn(drain_usb(tx).map_err(InstallError::Spawn)?);
             PORT.store(Port::UsbSerialJtag as u8, Ordering::Release);
             Rx::UsbSerialJtag(rx)
@@ -207,34 +208,18 @@ async fn drain<O: Out>(mut out: O) {
     }
 }
 
-/// The ESP32-S3's USB-Serial-JTAG: with no host its FIFO never empties, so
-/// what the host has not taken waits in a backlog, and the tap never does.
+/// The ESP32-S3's USB-Serial-JTAG: with no host its FIFO never empties, so the
+/// port reads the ring at its own cursor, and the tap never waits for it.
 #[cfg(feature = "esp32s3")]
 mod usb {
-    use core::cell::RefCell;
-
     use embassy_futures::select::{Either, select};
-    use embassy_sync::blocking_mutex::Mutex;
     use embassy_time::{Duration, Instant, Timer};
     use esp_hal::{Async, peripherals::USB_DEVICE, usb::usb_serial_jtag::UsbSerialJtagTx};
-    use esp_sync::RawMutex;
 
     use super::{
-        super::{
-            backlog::Backlog,
-            queue::{DRAIN, EMPTY},
-        },
+        super::queue::{DRAIN, EMPTY, with_ring},
         Out, usb_serial_jtag,
     };
-
-    /// Holds a boot's lines for a host that attaches after the reset.
-    static BACKLOG: Mutex<RawMutex, RefCell<Backlog<4096>>> = Mutex::new(RefCell::new(Backlog::new()));
-
-    /// `f` on the backlog, or `None` when a panic re-entered from inside a
-    /// borrow of it: as [`super::super::queue::with_ring`].
-    fn with_backlog<R>(f: impl FnOnce(&mut Backlog<4096>) -> R) -> Option<R> {
-        BACKLOG.lock(|b| b.try_borrow_mut().ok().map(|mut b| f(&mut b)))
-    }
 
     /// The host took nothing for this long: it is not reading, and `flushed`
     /// stops waiting for it until it takes something again.
@@ -264,7 +249,7 @@ mod usb {
             Self { tx, in_flight: heapless::Vec::new(), sent_at: Instant::now(), unread: false, awaiting_sof: true }
         }
 
-        /// Move the backlog on by at most one packet, never waiting.
+        /// Move the port's bytes on by at most one packet, never waiting.
         fn offer(&mut self) {
             let regs = USB_DEVICE::regs();
             let raw = regs.int_raw().read();
@@ -291,11 +276,11 @@ mod usb {
                 self.unread = false;
             }
             let in_flight = &mut self.in_flight;
-            let _ = with_backlog(|b| {
-                let pending = b.pending();
+            let _ = with_ring(|r| {
+                let pending = r.port_pending();
                 let n = pending.len().min(PACKET);
                 let _fits = in_flight.extend_from_slice(pending.get(..n).unwrap_or(&[]));
-                b.consume(n);
+                r.port_consume(n);
             });
             if !self.in_flight.is_empty() {
                 self.send_in_flight();
@@ -315,13 +300,14 @@ mod usb {
         }
 
         fn is_empty(&self) -> bool {
-            self.in_flight.is_empty() && with_backlog(|b| b.is_empty()).unwrap_or(false)
+            self.in_flight.is_empty() && with_ring(|r| r.port_is_empty()).unwrap_or(false)
         }
     }
 
     impl Out for Usb {
-        async fn put(&mut self, bytes: &[u8]) {
-            let _ = with_backlog(|b| b.push(bytes));
+        /// The port reads the ring itself, marks included: the drain's slice
+        /// and marks are the tap's.
+        async fn put(&mut self, _bytes: &[u8]) {
             self.offer();
         }
 
@@ -347,15 +333,16 @@ mod usb {
         }
     }
 
-    /// Write the backlog out by register, for a panic: it is older than the ring.
-    pub(in super::super) fn write_backlog_by_register() {
-        let _ = with_backlog(|b| {
+    /// Write out by register what the port has not taken, for a panic: the
+    /// packet in the FIFO may be lost, the ring holds the rest.
+    pub(in super::super) fn write_port_by_register() {
+        let _ = with_ring(|r| {
             loop {
                 let (n, sent) = {
-                    let pending = b.pending();
+                    let pending = r.port_pending();
                     (pending.len(), usb_serial_jtag::write(pending))
                 };
-                b.consume(n);
+                r.port_consume(n);
                 if n == 0 || !sent {
                     return;
                 }
@@ -378,14 +365,16 @@ pub(super) fn write_by_register(port: Port, bytes: &[u8]) {
     }
 }
 
-/// Write out by register what the port's backlog still holds, for a panic.
-pub(super) fn write_backlog_by_register(port: Port) {
+/// Write out by register what a USB port has not taken, for a panic. `false`
+/// for a port that reads the drain's bytes instead.
+pub(super) fn write_port_by_register(port: Port) -> bool {
     #[cfg(feature = "esp32s3")]
     if port == Port::UsbSerialJtag {
-        usb::write_backlog_by_register();
+        usb::write_port_by_register();
+        return true;
     }
-    #[cfg(not(feature = "esp32s3"))]
     let _ = port;
+    false
 }
 
 /// Wait, bounded, until the port has sent all it holds: a reset cuts it short.
