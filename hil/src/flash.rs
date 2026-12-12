@@ -321,13 +321,24 @@ fn run_probe_rs_word(args: &[String]) -> Result<String, String> {
     Err(format!("probe-rs {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
 }
 
+/// Where a prepare step's probe-rs call logs, beside the download's `tool_log`:
+/// these calls are the first to touch the running core, so they fail first.
+fn prepare_log(tool_log: Option<&Path>, op: &str, address: u32) -> Vec<String> {
+    tool_log.map_or_else(Vec::new, |log| {
+        let mut name = log.as_os_str().to_owned();
+        name.push(format!(".prepare-{op}-{address:x}.log"));
+        vec!["--log-file".into(), PathBuf::from(name).display().to_string()]
+    })
+}
+
 /// Put an ESP32-S3 back where its flash loader can run ([`S3_LOADER_PRECONDITIONS`]).
-fn prepare_s3_for_loader(chip: &str, probe: &str) -> Result<(), String> {
+fn prepare_s3_for_loader(chip: &str, probe: &str, tool_log: Option<&Path>) -> Result<(), String> {
     if chip != "esp32s3" {
         return Ok(());
     }
     for (address, mask, value) in S3_LOADER_PRECONDITIONS {
         let mut read = probe_rs_args("read", chip, probe);
+        read.extend(prepare_log(tool_log, "read", address));
         read.extend(["--format".into(), "simple-hex".into(), "b32".into(), format!("{address:#x}"), "1".into()]);
         let word = run_probe_rs_word(&read)?;
         let old = u32::from_str_radix(&word, 16)
@@ -335,6 +346,7 @@ fn prepare_s3_for_loader(chip: &str, probe: &str) -> Result<(), String> {
         let new = settled(old, mask, value);
         if new != old {
             let mut write = probe_rs_args("write", chip, probe);
+            write.extend(prepare_log(tool_log, "write", address));
             write.extend(["b32".into(), format!("{address:#x}"), format!("{new:#x}")]);
             run_probe_rs_word(&write)?;
         }
@@ -344,7 +356,12 @@ fn prepare_s3_for_loader(chip: &str, probe: &str) -> Result<(), String> {
 
 fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), String> {
     crate::board::check_probe_rs()?;
-    prepare_s3_for_loader(&cfg.chip, probe).map_err(|e| format!("cannot prepare {probe} for the flash loader: {e}"))?;
+    prepare_s3_for_loader(&cfg.chip, probe, cfg.tool_log.as_deref()).map_err(|e| match &cfg.tool_log {
+        Some(log) => {
+            format!("cannot prepare {probe} for the flash loader: {e}\nprobe-rs's logs: {}.prepare-*", log.display())
+        }
+        None => format!("cannot prepare {probe} for the flash loader: {e}"),
+    })?;
     let mut cmd = Command::new("probe-rs");
     cmd.args(["download", "--chip", &cfg.chip, "--probe", probe, "--non-interactive", "--binary-format", "idf"]);
     if let Some(t) = &cfg.partition_table {
@@ -581,6 +598,16 @@ pub fn await_marker<S: Source>(l: &mut Listener<S>, marker: &str, budget: Durati
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_prepare_call_logs_beside_the_download_or_not_at_all() {
+        let log = std::path::Path::new("out/24-58-7C-E9-32-48-probe-rs.log");
+        assert_eq!(
+            super::prepare_log(Some(log), "read", 0x600c_0060),
+            ["--log-file", "out/24-58-7C-E9-32-48-probe-rs.log.prepare-read-600c0060.log"]
+        );
+        assert_eq!(super::prepare_log(None, "read", 0x600c_0060), Vec::<String>::new());
+    }
+
     #[test]
     fn a_240_mhz_leftover_is_settled_to_the_xtal_state() {
         let [(_, clk_mask, clk), (_, pd_mask, pd)] = super::S3_LOADER_PRECONDITIONS;
