@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
 //! takes five console bytes, all through the platform's console. The harness's
-//! on-target tests run against it.
+//! on-target tests run against it. The ESP32-S3 image is a CoreS3's, power path included.
 //!
 //! | Byte | Answer |
 //! |---|---|
@@ -85,6 +85,10 @@ async fn main(spawner: Spawner) -> ! {
     // Before the first line: setting UART0 up garbles what is still leaving its FIFO.
     let rx = console::install(spawner, port::transport!(p), LOG).expect("the console's port comes up once");
     let mut console = port::Console::new(rx);
+    // At the PMIC's power-on 3.3 V, an idle CoreS3 has cut itself off. After the console,
+    // so the DCDC1 readback reaches the capture.
+    #[cfg(feature = "esp32s3")]
+    m5stack_core::board::cores3::configure_power_path(p.I2C0, p.GPIO12, p.GPIO11);
     identity::log();
     log::info!("{BANNER}");
     if let Some(crumb) = crumb {
