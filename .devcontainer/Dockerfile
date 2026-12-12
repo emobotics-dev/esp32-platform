@@ -49,6 +49,10 @@ ENV PATH="/opt/cargo/bin:${PATH}" \
     CARGO_HOME=/opt/cargo
 RUN printf '%s\n' '. /opt/esp-env.sh' > /etc/profile.d/esp32-platform-toolchain.sh
 
+# esp-hal formats with `cargo +nightly fmt`; the toolchain image's nightly carries no rustfmt.
+RUN rustup component add --toolchain nightly rustfmt \
+    && chown -R 1000:1000 /opt/rustup /opt/cargo
+
 # scrcpy records a phone's camera, for a board's display under test. The release is
 # pinned by checksum. Its bundled adb is dropped for the system one.
 ARG SCRCPY_VERSION=4.1
