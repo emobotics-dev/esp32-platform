@@ -46,6 +46,10 @@ firmware' --send m --capture 3 --until 'stack: main'` prints the firmware's repo
 A capture follows a board that resets itself: when an ESP32-S3's USB port
 leaves the bus with its chip, `--capture` reopens it as it comes back.
 
+A failed write leaves the writer's whole stderr next to the transcript, in
+`<board id>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
+of the write there; it runs to hundreds of MB, so only for a write under study.
+
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
 

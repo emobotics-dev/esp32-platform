@@ -303,6 +303,11 @@ struct Cli {
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
 
+    /// Keep probe-rs's own trace of a write next to the transcript: hundreds
+    /// of MB per write, so only for a write that is being diagnosed.
+    #[arg(long)]
+    probe_rs_log: bool,
+
     /// Directory for board lockfiles — must be visible to every session that
     /// can reach the bench [env: `ESP32_HIL_LOCK_DIR`]
     ///
@@ -404,7 +409,7 @@ fn attach(board: &Board, await_present: Option<u64>) -> Result<DrainedSource, St
 
 #[allow(clippy::too_many_lines, reason = "one linear procedure; splitting it would hide the order that matters")]
 fn run(cli: &Cli) -> Result<(), String> {
-    let target = cli.resolve()?;
+    let mut target = cli.resolve()?;
     fs::create_dir_all(&cli.out).map_err(|e| format!("cannot create {}: {e}", cli.out.display()))?;
 
     // Claim the board BEFORE opening anything. A refusal names the live holder
@@ -434,6 +439,10 @@ fn run(cli: &Cli) -> Result<(), String> {
     // written at the end: a run that dies is exactly the run whose transcript
     // matters.
     let cap = cli.out.join(format!("{}-transcript.log", target.board.id.replace(':', "-")));
+    target.flash.stderr_log = Some(cli.out.join(format!("{}-writer-stderr.log", target.board.id.replace(':', "-"))));
+    if cli.probe_rs_log {
+        target.flash.tool_log = Some(cli.out.join(format!("{}-probe-rs.log", target.board.id.replace(':', "-"))));
+    }
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
     let port = attach(&target.board, cli.await_present)?;
     let mut l = Listener::new(port).streaming_to(Box::new(sink));

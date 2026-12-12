@@ -25,6 +25,7 @@
 //! actually carries a hash.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -122,6 +123,12 @@ pub struct FlashConfig {
     pub partition_table: Option<PathBuf>,
     /// How the image reaches the board.
     pub writer: Writer,
+    /// Where the writer keeps its own debug log, when it has one (probe-rs):
+    /// a failed write is otherwise left with only the tail of its error.
+    pub tool_log: Option<PathBuf>,
+    /// Where a failed write leaves the writer's whole stderr: the error
+    /// message carries only its last lines.
+    pub stderr_log: Option<PathBuf>,
 }
 
 /// How an image reaches the board.
@@ -173,6 +180,8 @@ impl FlashConfig {
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
             writer: Writer::Espflash,
+            tool_log: None,
+            stderr_log: None,
         }
     }
 
@@ -193,6 +202,8 @@ impl FlashConfig {
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
             writer: Writer::Espflash,
+            tool_log: None,
+            stderr_log: None,
         }
     }
 
@@ -294,7 +305,14 @@ fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), Stri
     if let Some(f) = &cfg.flash_freq {
         cmd.args(["--idf-flash-freq", f]);
     }
-    let written = tool_result("probe-rs", cmd.arg(elf), elf, probe);
+    if let Some(log) = &cfg.tool_log {
+        cmd.arg("--log-file").arg(log);
+    }
+    let written =
+        tool_result("probe-rs", cmd.arg(elf), elf, probe, cfg.stderr_log.as_deref()).map_err(|e| match &cfg.tool_log {
+            Some(log) => format!("{e}\nprobe-rs's log: {}", log.display()),
+            None => e,
+        });
     // Whatever probe-rs achieved, it opened the probe: its failure is the one reported.
     written.and(crate::board::after_probe_rs(Some(probe)))
 }
@@ -314,20 +332,34 @@ fn write_espflash(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Strin
     if let Some(b) = cfg.baud {
         cmd.args(["--baud", &b.to_string()]);
     }
-    tool_result("espflash", cmd.arg(elf), elf, port)
+    tool_result("espflash", cmd.arg(elf), elf, port, cfg.stderr_log.as_deref())
 }
 
-fn tool_result(tool: &str, cmd: &mut Command, elf: &Path, target: &str) -> Result<(), String> {
+fn tool_result(
+    tool: &str,
+    cmd: &mut Command,
+    elf: &Path,
+    target: &str,
+    stderr_log: Option<&Path>,
+) -> Result<(), String> {
     let out = cmd.output().map_err(|e| format!("cannot run {tool}: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    Err(format!(
+    let mut msg = format!(
         "{tool} could not write {} to {target}: {}",
         elf.display(),
         err.lines().rev().take(5).collect::<Vec<_>>().join(" | ")
-    ))
+    );
+    if let Some(path) = stderr_log {
+        let kept = match fs::write(path, out.stderr.as_slice()) {
+            Ok(()) => format!("\n{tool}'s whole stderr: {}", path.display()),
+            Err(e) => format!("\ncannot keep {tool}'s stderr in {}: {e}", path.display()),
+        };
+        msg += &kept;
+    }
+    Err(msg)
 }
 
 /// How many times [`ensure_image`] re-reads the identity after a write.
@@ -502,6 +534,34 @@ pub fn await_marker<S: Source>(l: &mut Listener<S>, marker: &str, budget: Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failing_writer() -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "for i in 1 2 3 4 5 6 7 8; do echo line$i >&2; done; exit 1"]);
+        cmd
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real child process")]
+    fn a_failed_write_keeps_the_writers_whole_stderr() {
+        let dir = std::env::temp_dir().join(format!("hil-stderr-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("writer-stderr.log");
+        let err = tool_result("probe-rs", &mut failing_writer(), Path::new("a.elf"), "probe", Some(&log)).unwrap_err();
+        let kept = fs::read_to_string(&log).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept.lines().count(), 8, "{kept}");
+        assert!(err.contains("line8 | line7"), "{err}");
+        assert!(!err.contains("line1"), "{err}");
+        assert!(err.contains(&log.display().to_string()), "{err}");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real child process")]
+    fn without_a_stderr_log_a_failed_write_reports_only_the_tail() {
+        let err = tool_result("probe-rs", &mut failing_writer(), Path::new("a.elf"), "probe", None).unwrap_err();
+        assert!(err.contains("line8") && !err.contains("whole stderr"), "{err}");
+    }
 
     fn ident(project_name: &str, version: &str, sha: &str) -> Identity {
         Identity { project_name: project_name.into(), version: version.into(), sha256_prefix: sha.into() }
