@@ -14,7 +14,7 @@ use super::{
     context::Claimed,
     crumb::{self, Crumb},
     queue::RING,
-    transport::{port, wait_sent, write_by_register},
+    transport::{port, wait_sent, write_backlog_by_register, write_by_register},
 };
 use crate::crash::markers::PANIC;
 
@@ -95,6 +95,7 @@ pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
         let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
     }
     let port = port();
+    write_backlog_by_register(port);
     let _ = CHUNK.with(|chunk| {
         loop {
             let n = RING.lock(|r| r.borrow_mut().read_and_consume(chunk));

@@ -118,44 +118,59 @@ pub fn install(spawner: Spawner, transport: Transport, filter: &'static str) -> 
 
 #[embassy_executor::task]
 async fn drain_uart(tx: UartTx<'static, Async>) {
-    drain(tx).await;
+    drain(UartOut(tx)).await;
 }
 
 #[cfg(feature = "esp32s3")]
 #[embassy_executor::task]
 async fn drain_usb(tx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx<'static, Async>) {
-    drain(tx).await;
+    drain(usb::Usb::new(tx)).await;
 }
 
-/// A write the port's reader has not taken for this long: nobody reads it.
-const UNREAD_AFTER: embassy_time::Duration = embassy_time::Duration::from_millis(100);
-/// While nobody reads the port, how long a write tries it again.
-const UNREAD_PROBE: embassy_time::Duration = embassy_time::Duration::from_millis(1);
 /// How often a ring overrun is marked at most, under a sustained storm.
 const DROP_REPORT_MS: u64 = 250;
 
-/// Write `mark` to the tap and the port.
-async fn mark<W: Write>(tx: &mut W, what: &str, bytes: u32) {
+/// Where the drain hands what it takes from the ring.
+trait Out {
+    /// Pass `bytes` on, after everything before them.
+    async fn put(&mut self, bytes: &[u8]);
+    /// The ring is empty: report that once the port has it all, then wait for [`DRAIN`].
+    async fn idle(&mut self);
+}
+
+/// UART0 sends at its baud rate whoever listens, so the drain waits for it.
+struct UartOut(UartTx<'static, Async>);
+
+impl Out for UartOut {
+    async fn put(&mut self, bytes: &[u8]) {
+        let _ = self.0.write_all(bytes).await;
+    }
+
+    async fn idle(&mut self) {
+        EMPTY.report_empty();
+        DRAIN.wait().await;
+    }
+}
+
+/// Write `mark` to the tap and to `out`.
+async fn mark<O: Out>(out: &mut O, what: &str, bytes: u32) {
     let mut mark: String<48> = String::new();
     let _ = write!(mark, "\r\n{what} {bytes}B]\r\n");
     TAP.feed(mark.as_bytes());
-    let _ = tx.write_all(mark.as_bytes()).await;
+    out.put(mark.as_bytes()).await;
 }
 
-/// The console's one writer: slices from the ring to `tx`, the losses marked.
+/// The console's one writer: slices from the ring to the tap and `out`, the
+/// losses marked.
 ///
-/// A mark goes to the port, not the ring, so it cannot itself be lost, and only
-/// at a line start, so it never splits a line. A write waits for the port at
-/// most [`UNREAD_AFTER`]: a USB port nobody reads never empties, and the tap
-/// must not wait for one.
-async fn drain<W: Write>(mut tx: W) {
+/// A mark goes to `out`, not the ring, so it cannot itself be lost, and only
+/// at a line start, so it never splits a line.
+async fn drain<O: Out>(mut out: O) {
     let mut scratch = [0u8; 256];
     let mut dropped: u32 = 0;
     let mut shed: u32 = 0;
     let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
-    // Bytes the port was not read for: written to the tap, not to the port.
-    let mut unread: u32 = 0;
     loop {
         let (n, new_dropped, new_shed) = RING.lock(|r| {
             let mut r = r.borrow_mut();
@@ -170,36 +185,178 @@ async fn drain<W: Write>(mut tx: W) {
         if dropped > 0 && at_line_start {
             let now = embassy_time::Instant::now();
             if n == 0 || now.saturating_duration_since(last_drop_report).as_millis() >= DROP_REPORT_MS {
-                mark(&mut tx, markers::DROP, dropped).await;
+                mark(&mut out, markers::DROP, dropped).await;
                 dropped = 0;
                 last_drop_report = now;
             }
         }
         // Not rate-limited: one per shed episode, at the gap it marks.
         if shed > 0 && at_line_start {
-            mark(&mut tx, markers::SHED, shed).await;
+            mark(&mut out, markers::SHED, shed).await;
             shed = 0;
         }
         let Some(last) = n.checked_sub(1) else {
-            EMPTY.report_empty();
-            DRAIN.wait().await;
+            out.idle().await;
             continue;
         };
         SPACE.signal(());
-        if unread > 0 && at_line_start {
-            let mut mark: String<48> = String::new();
-            let _ = write!(mark, "\r\n{} {unread}B]\r\n", markers::UNREAD);
-            if embassy_time::with_timeout(UNREAD_PROBE, tx.write_all(mark.as_bytes())).await.is_ok() {
-                unread = 0;
-            }
-        }
         let slice = &scratch[..n];
         at_line_start = scratch[last] == b'\n';
         TAP.feed(slice);
-        let bound = if unread > 0 { UNREAD_PROBE } else { UNREAD_AFTER };
-        if embassy_time::with_timeout(bound, tx.write_all(slice)).await.is_err() {
-            unread = unread.saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+        out.put(slice).await;
+    }
+}
+
+/// The ESP32-S3's USB-Serial-JTAG: with no host its FIFO never empties, so
+/// what the host has not taken waits in a backlog, and the tap never does.
+#[cfg(feature = "esp32s3")]
+mod usb {
+    use core::cell::RefCell;
+
+    use embassy_futures::select::{Either, select};
+    use embassy_sync::blocking_mutex::Mutex;
+    use embassy_time::{Duration, Instant, Timer};
+    use esp_hal::{Async, peripherals::USB_DEVICE, usb::usb_serial_jtag::UsbSerialJtagTx};
+    use esp_sync::RawMutex;
+
+    use super::{
+        super::{
+            backlog::Backlog,
+            queue::{DRAIN, EMPTY},
+        },
+        Out, usb_serial_jtag,
+    };
+
+    /// Holds a boot's lines for a host that attaches after the reset.
+    static BACKLOG: Mutex<RawMutex, RefCell<Backlog<4096>>> = Mutex::new(RefCell::new(Backlog::new()));
+
+    /// The host took nothing for this long: it is not reading, and `flushed`
+    /// stops waiting for it until it takes something again.
+    const UNREAD_AFTER: Duration = Duration::from_millis(100);
+    /// How often a packet in flight is looked at while the host reads, and
+    /// while nobody does: esp-hal's handler owns the FIFO's interrupt.
+    const POLL: Duration = Duration::from_millis(1);
+    const POLL_UNREAD: Duration = Duration::from_millis(50);
+    /// The most the FIFO holds: one packet.
+    const PACKET: usize = 64;
+
+    pub(super) struct Usb {
+        tx: UsbSerialJtagTx<'static, Async>,
+        /// The packet in the FIFO, kept until the host takes it: a bus reset,
+        /// as the host enumerates the port, empties the FIFO, and it goes again.
+        in_flight: heapless::Vec<u8, PACKET>,
+        sent_at: Instant,
+        unread: bool,
+        /// A bus reset empties the FIFO when it ENDS, and the first SOF after
+        /// it says it has: nothing is written in between.
+        awaiting_sof: bool,
+    }
+
+    impl Usb {
+        pub(super) fn new(tx: UsbSerialJtagTx<'static, Async>) -> Self {
+            USB_DEVICE::regs().int_clr().write(|w| w.sof().clear_bit_by_one());
+            Self { tx, in_flight: heapless::Vec::new(), sent_at: Instant::now(), unread: false, awaiting_sof: true }
         }
+
+        /// Move the backlog on by at most one packet, never waiting.
+        fn offer(&mut self) {
+            let regs = USB_DEVICE::regs();
+            let raw = regs.int_raw().read();
+            if raw.usb_bus_reset().bit_is_set() {
+                regs.int_clr().write(|w| w.usb_bus_reset().clear_bit_by_one().sof().clear_bit_by_one());
+                self.awaiting_sof = true;
+                return;
+            }
+            if self.awaiting_sof {
+                if raw.sof().bit_is_clear() {
+                    return;
+                }
+                self.awaiting_sof = false;
+                if !self.in_flight.is_empty() {
+                    self.send_in_flight();
+                    return;
+                }
+            }
+            if !self.in_flight.is_empty() {
+                if raw.serial_in_empty().bit_is_clear() {
+                    return;
+                }
+                self.in_flight.clear();
+                self.unread = false;
+            }
+            let in_flight = &mut self.in_flight;
+            BACKLOG.lock(|b| {
+                let mut b = b.borrow_mut();
+                let pending = b.pending();
+                let n = pending.len().min(PACKET);
+                let _fits = in_flight.extend_from_slice(&pending[..n]);
+                b.consume(n);
+            });
+            if !self.in_flight.is_empty() {
+                self.send_in_flight();
+            }
+        }
+
+        /// Write the in-flight packet to the FIFO, which is empty, and hand it over.
+        fn send_in_flight(&mut self) {
+            USB_DEVICE::regs().int_clr().write(|w| w.serial_in_empty().clear_bit_by_one());
+            for &byte in &self.in_flight {
+                if self.tx.write_byte_nb(byte).is_err() {
+                    break;
+                }
+            }
+            let _ = self.tx.flush_tx_nb();
+            self.sent_at = Instant::now();
+        }
+
+        fn is_empty(&self) -> bool {
+            self.in_flight.is_empty() && BACKLOG.lock(|b| b.borrow().is_empty())
+        }
+    }
+
+    impl Out for Usb {
+        async fn put(&mut self, bytes: &[u8]) {
+            BACKLOG.lock(|b| b.borrow_mut().push(bytes));
+            self.offer();
+        }
+
+        async fn idle(&mut self) {
+            loop {
+                self.offer();
+                let empty = self.is_empty();
+                if !empty && self.sent_at.elapsed() >= UNREAD_AFTER {
+                    self.unread = true;
+                }
+                if empty || self.unread {
+                    EMPTY.report_empty();
+                }
+                if empty {
+                    DRAIN.wait().await;
+                    return;
+                }
+                let poll = if self.unread { POLL_UNREAD } else { POLL };
+                if let Either::First(()) = select(DRAIN.wait(), Timer::after(poll)).await {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Write the backlog out by register, for a panic: it is older than the ring.
+    pub(in super::super) fn write_backlog_by_register() {
+        BACKLOG.lock(|b| {
+            let mut b = b.borrow_mut();
+            loop {
+                let (n, sent) = {
+                    let pending = b.pending();
+                    (pending.len(), usb_serial_jtag::write(pending))
+                };
+                b.consume(n);
+                if n == 0 || !sent {
+                    return;
+                }
+            }
+        });
     }
 }
 
@@ -212,9 +369,19 @@ pub(super) fn write_by_register(port: Port, bytes: &[u8]) {
         Port::Uart0 => uart0::write(bytes),
         Port::UsbSerialJtag => {
             #[cfg(feature = "esp32s3")]
-            usb_serial_jtag::write(bytes);
+            let _ = usb_serial_jtag::write(bytes);
         }
     }
+}
+
+/// Write out by register what the port's backlog still holds, for a panic.
+pub(super) fn write_backlog_by_register(port: Port) {
+    #[cfg(feature = "esp32s3")]
+    if port == Port::UsbSerialJtag {
+        usb::write_backlog_by_register();
+    }
+    #[cfg(not(feature = "esp32s3"))]
+    let _ = port;
 }
 
 /// Wait, bounded, until the port has sent all it holds: a reset cuts it short.
@@ -273,7 +440,8 @@ mod usb_serial_jtag {
     /// polls it every micro-frame, well within this.
     const SPINS_PER_FILL: u32 = 5_000_000;
 
-    pub(super) fn write(bytes: &[u8]) {
+    /// Whether the host took all of `bytes`.
+    pub(super) fn write(bytes: &[u8]) -> bool {
         let regs = USB_DEVICE::regs();
         let room = || regs.ep1_conf().read().serial_in_ep_data_free().bit_is_set();
         let hand_over = || regs.ep1_conf().write(|w| w.wr_done().set_bit());
@@ -284,7 +452,7 @@ mod usb_serial_jtag {
                 while !room() {
                     budget = budget.saturating_sub(1);
                     if budget == 0 {
-                        return;
+                        return false;
                     }
                     core::hint::spin_loop();
                 }
@@ -293,5 +461,6 @@ mod usb_serial_jtag {
             regs.ep1().write(|w| unsafe { w.rdwr_byte().bits(b) });
         }
         hand_over();
+        true
     }
 }

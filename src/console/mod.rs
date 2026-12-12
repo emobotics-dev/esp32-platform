@@ -15,6 +15,8 @@
 //! The markers, the line format and the breadcrumb's layout build on the host,
 //! where a harness imports them; the rest needs the `console` feature and a chip.
 
+#[cfg(any(test, all(target_os = "none", feature = "console", feature = "esp32s3")))]
+mod backlog;
 #[cfg(any(test, all(target_os = "none", feature = "console")))]
 pub mod crumb;
 #[cfg(any(test, all(target_os = "none", feature = "console")))]
