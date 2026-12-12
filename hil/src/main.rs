@@ -109,7 +109,9 @@ struct AddressArgs {
     baud: Option<u32>,
 
     /// Recover a bricked board: admits espflash and OpenOCD on a board with a
-    /// probe, which a routine run refuses
+    /// probe, which a routine run refuses. It admits, it does not choose: a board
+    /// named in hil.toml keeps its `flash` route (probe-rs stays probe-rs), and a
+    /// board addressed by `--port` with `--id` and `--chip` is written by espflash
     #[arg(long)]
     recover: bool,
 }
