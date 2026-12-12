@@ -295,8 +295,56 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
 
 /// probe-rs builds the ESP-IDF image itself (`--binary-format idf`), so no
 /// other tool touches it. It reads the flash size from the part.
+/// Registers a 240 MHz ESP32-S3 application leaves through probe-rs's reset, under which
+/// the flash loader fails (`init` garbage, timeouts, `uninit` code 3) until a power cycle.
+/// IDF's `esp_restart_noos` restores both before a reset; (address, mask, value), clock first.
+const S3_LOADER_PRECONDITIONS: [(u32, u32, u32); 2] = [
+    // SYSTEM_SYSCLK_CONF.SOC_CLK_SEL: the CPU on XTAL, off the PLL.
+    (0x600C_0060, 0b11 << 10, 0),
+    // RTC_CNTL_DATE.SLAVE_PD: IDF's DEFAULT_LDO_SLAVE, the XTAL setting.
+    (0x6000_81FC, 0x3F << 13, 0x7 << 13),
+];
+
+fn settled(old: u32, mask: u32, value: u32) -> u32 {
+    (old & !mask) | value
+}
+
+fn probe_rs_args(command: &str, chip: &str, probe: &str) -> Vec<String> {
+    [command, "--chip", chip, "--probe", probe, "--non-interactive"].map(String::from).to_vec()
+}
+
+fn run_probe_rs_word(args: &[String]) -> Result<String, String> {
+    let out = Command::new("probe-rs").args(args).output().map_err(|e| format!("cannot run probe-rs: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    }
+    Err(format!("probe-rs {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+/// Put an ESP32-S3 back where its flash loader can run ([`S3_LOADER_PRECONDITIONS`]).
+fn prepare_s3_for_loader(chip: &str, probe: &str) -> Result<(), String> {
+    if chip != "esp32s3" {
+        return Ok(());
+    }
+    for (address, mask, value) in S3_LOADER_PRECONDITIONS {
+        let mut read = probe_rs_args("read", chip, probe);
+        read.extend(["--format".into(), "simple-hex".into(), "b32".into(), format!("{address:#x}"), "1".into()]);
+        let word = run_probe_rs_word(&read)?;
+        let old = u32::from_str_radix(&word, 16)
+            .map_err(|e| format!("probe-rs read {address:#x} printed {word:?}, not a word: {e}"))?;
+        let new = settled(old, mask, value);
+        if new != old {
+            let mut write = probe_rs_args("write", chip, probe);
+            write.extend(["b32".into(), format!("{address:#x}"), format!("{new:#x}")]);
+            run_probe_rs_word(&write)?;
+        }
+    }
+    Ok(())
+}
+
 fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), String> {
     crate::board::check_probe_rs()?;
+    prepare_s3_for_loader(&cfg.chip, probe).map_err(|e| format!("cannot prepare {probe} for the flash loader: {e}"))?;
     let mut cmd = Command::new("probe-rs");
     cmd.args(["download", "--chip", &cfg.chip, "--probe", probe, "--non-interactive", "--binary-format", "idf"]);
     if let Some(t) = &cfg.partition_table {
@@ -533,6 +581,16 @@ pub fn await_marker<S: Source>(l: &mut Listener<S>, marker: &str, budget: Durati
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_240_mhz_leftover_is_settled_to_the_xtal_state() {
+        let [(_, clk_mask, clk), (_, pd_mask, pd)] = super::S3_LOADER_PRECONDITIONS;
+        // Read off a CoreS3 stuck after a 240 MHz image: PLL selected, SLAVE_PD 0.
+        assert_eq!(super::settled(0x0000_0400, clk_mask, clk), 0);
+        assert_eq!(super::settled(0x0210_1271, pd_mask, pd), 0x0210_f271);
+        // A board already there is left as it is.
+        assert_eq!(super::settled(0x0210_f271, pd_mask, pd), 0x0210_f271);
+    }
+
     use super::*;
 
     fn failing_writer() -> Command {
