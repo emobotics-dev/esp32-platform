@@ -247,7 +247,7 @@ pub trait SystemMonitor {
     /// reason.
     fn thread_stacks(&self, _f: &mut dyn FnMut(usize, usize, usize)) {}
 
-    /// Log one full report: latency, heap regions, thread stacks, main stack.
+    /// Log one full report: latency, heap regions, thread stacks, the second core's and the main stack.
     ///
     /// Provided so every application prints the same shape; override only to add.
     fn report(&self) {
@@ -286,6 +286,10 @@ pub trait SystemMonitor {
             let pct = used.saturating_mul(100).checked_div(size).unwrap_or(0);
             log::debug!("stack: thread {base:#x} {used}/{size} B {pct}%");
         });
+        #[cfg(feature = "app-core")]
+        if let Some((used, size)) = crate::app_core::stack_used() {
+            log::debug!("stack: app core {used}/{size} B");
+        }
         if let Some(margin) = self.main_stack_margin() {
             log::debug!("stack: main {margin} B margin");
         }

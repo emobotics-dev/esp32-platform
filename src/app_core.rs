@@ -11,6 +11,17 @@ use esp_hal::{
 };
 use esp_rtos::embassy::InterruptExecutor;
 
+use crate::stack::StackPaint;
+
+/// The second core's stack, painted by that core as it starts.
+static STACK: StackPaint = StackPaint::new();
+
+/// The second core's stack as `(used, size)` in bytes, once [`run_app_core`] started it.
+#[must_use]
+pub fn stack_used() -> Option<(usize, usize)> {
+    Some((STACK.used()?, STACK.size()?))
+}
+
 /// Start the second core on an executor at `prio`. `init` runs there, with the
 /// executor's spawner, to spawn that core's tasks. Call from the first core.
 ///
@@ -35,10 +46,15 @@ where
     // SAFETY: this runs on the first core, never the one being parked.
     unsafe { cpu.park_core(Cpu::AppCpu) };
     // Leaked, not a static: a static's type cannot name the generic `SWI`.
+    // An address, not the pointer: the entry closure must be `Send`.
+    let bottom = stack.mem.as_mut_ptr().cast::<u32>().expose_provenance();
     let exec: &'static mut InterruptExecutor<SWI> =
         alloc::boxed::Box::leak(alloc::boxed::Box::new(InterruptExecutor::new(sw_int)));
     #[expect(clippy::expect_used, reason = "a second core that will not start is a broken chip")]
     cpu.start_app_core(stack, move || {
+        // SAFETY: the stack this core runs on, a static lent to it alone; first, so
+        // nothing lives below this frame yet.
+        unsafe { STACK.paint_own(core::ptr::with_exposed_provenance_mut(bottom), N) };
         init(exec.start(prio));
         loop {
             wait_for_interrupt();
