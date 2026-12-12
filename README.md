@@ -120,6 +120,12 @@ ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> 
   cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
 ```
 
+`tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
+one chip: it builds both images, writes and replaces them, takes the monitor's
+report, then a flood the harness must refuse and a panic whose breadcrumb the
+next boot must report, and ends with those tests. Its captures land in
+`work/hil/firmware-<board>/`.
+
 ## License
 
 MIT or Apache-2.0, at your option.

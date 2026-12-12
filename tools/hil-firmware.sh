@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The firmware's board pass: builds both images for <chip>, writes and replaces
+# them, takes the monitor report, a flood and a panic, then the on-target tests.
+# usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
+# <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
+set -u
+cd "$(dirname "$0")/.."
+[ $# -eq 3 ] || { sed -n 2,5p "$0"; exit 2; }
+board=$1 id=$2 chip=$3
+case $chip in
+  esp32) target=xtensa-esp32-none-elf ;;
+  esp32s3) target=xtensa-esp32s3-none-elf ;;
+  esp32s31) target=riscv32imafc-unknown-none-elf ;;
+  *) echo "unknown chip $chip"; exit 2 ;;
+esac
+out=$PWD/work/hil/firmware-$board
+mkdir -p "$out"
+main=$out/fw-$chip.elf alt=$out/fw-$chip-alt.elf
+H=${ESP32_HIL:-target/release/esp32-hil}
+step() { echo "== $*"; "$@"; local rc=$?; echo "rc=$rc"; [ $rc -eq 0 ] || { echo "STOPPED"; exit $rc; }; }
+build() { (cd firmware && cargo build -q --release --features "$1" --target $target) && cp "firmware/target/$target/release/esp32-platform-fw" "$2"; }
+step cargo build -q --release -p esp32-hil
+step build "$chip,alt" "$alt"
+step build "$chip" "$main"
+step $H --board "$board" --write "$alt" --await-boot "firmware (alt)" --out "$out/write"
+step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmware" --await-boot "tick 1" --out "$out/ensure"
+step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmware" --out "$out/ensure-again"
+step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send m --capture 5 --until "stack: main" --out "$out/report"
+# A flood must make the harness refuse the capture, naming the shed lines.
+echo "== flood"
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send f --capture 4 --out "$out/flood" >"$out/flood.log" 2>&1
+rc=$?; grep -E "CONSOLE-(SHED|DROP|UNREAD)" "$out/flood.log" | head -3 | cut -c1-200
+[ $rc -ne 0 ] && grep -q "CONSOLE-SHED" "$out/flood.log" || { echo "flood: rc=$rc, expected a refusal naming CONSOLE-SHED"; echo STOPPED; exit 1; }
+# A panic: the print, the watchdog's reset, and the breadcrumb at the next boot.
+echo "== panic"
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send p --capture 10 --until "[bc] previous panic" --out "$out/panic" >"$out/panic.log" 2>&1
+rc=$?; t=$(ls "$out"/panic/*transcript.log | tail -1)
+grep -aE "\[PANIC\]|\[bc\] previous panic" "$t" | cut -c1-200
+[ $rc -ne 0 ] && grep -aq "\[PANIC\]" "$t" && grep -aq "\[bc\] previous panic" "$t" || { echo "panic: rc=$rc, expected the panic and its breadcrumb"; echo STOPPED; exit 1; }
+step env ESP32_HIL_BOARD="$id" ESP32_HIL_IMAGE="$main" ESP32_HIL_PROBE=m ESP32_HIL_PROBE_REPLY="stack: main" \
+  cargo test -q --release -p esp32-hil --lib -- --ignored --test-threads=1
+echo PASSED
