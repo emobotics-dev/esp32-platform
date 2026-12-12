@@ -28,7 +28,12 @@
 //! [`esp32_hil::board::Reset::SerialLines`] — the default for every board
 //! behind a bridge; one addressed by MAC resets through JTAG instead.
 
-use std::{fs, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    fs,
+    path::PathBuf,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use clap::{ArgGroup, Args, Parser};
 use esp32_hil::{
@@ -597,7 +602,7 @@ fn run(cli: &Cli) -> Result<(), String> {
     if let Some(secs) = cli.capture.map(Duration::from_secs) {
         let until = cli.until.as_deref().unwrap_or(NEVER);
         note(quiet, &format!("esp32-hil: capturing for {secs:?}"));
-        match l.wait_for_line(until, secs) {
+        match capture_following_resets(&mut l, &target.board, until, secs)? {
             Outcome::Matched(line) => println!("esp32-hil: matched — {line}"),
             Outcome::DeadlineExpired if cli.until.is_some() => {
                 // A panicked board goes quiet, so this deadline is the shape a
@@ -619,6 +624,26 @@ fn run(cli: &Cli) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Wait for `until` for `budget`, reopening the port each time the board's
+/// own reset takes it off the bus, so a capture spans what a crash restarts.
+fn capture_following_resets(
+    l: &mut Listener<DrainedSource>,
+    board: &Board,
+    until: &str,
+    budget: Duration,
+) -> Result<Outcome, String> {
+    let deadline = Instant::now() + budget;
+    loop {
+        let outcome = l.wait_for_line(until, deadline.saturating_duration_since(Instant::now()));
+        if !matches!(outcome, Outcome::SourceFailed(_)) || !l.source_mut().is_some_and(|s| s.hung_up()) {
+            return Ok(outcome);
+        }
+        println!("esp32-hil: {} — following the board back", serial::HUNG_UP);
+        l.across_reset(|| serial::open_when_back(&board.port, board.baud, board::RETURN_BUDGET))
+            .map_err(|e| format!("board {}: {e}", board.id))?;
+    }
 }
 
 /// The command line is a contract, so it is tested like one.

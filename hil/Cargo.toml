@@ -32,8 +32,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.4"
 # TIOCMGET/TIOCMSET on the port already held, and flock, which a killed run releases.
 libc = "0.2.180"
-# termios, to make a port raw in the call that follows its open.
-nix = { version = "0.32.0", default-features = false, features = ["term"] }
+# termios, to make a port raw in the call that follows its open; poll, to see it hung up.
+nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }
 # A USB device coming back after a reset, as an event: the raw fd, no async stream.
 inotify = { version = "0.11.4", default-features = false }
 

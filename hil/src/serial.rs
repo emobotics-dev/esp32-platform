@@ -54,6 +54,17 @@ pub const CONSOLE_BAUD: u32 = 115_200;
 /// promptly, rare enough to be free. Only reached when the board says nothing.
 const VTIME_DECISECONDS: u8 = 1;
 
+/// What a port whose device left the bus reports in place of its bytes.
+pub const HUNG_UP: &str = "the port hung up: its device left the bus";
+
+/// Whether the kernel has hung `port` up, asked without waiting.
+fn is_hung_up(port: &File) -> bool {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    let mut fds = [PollFd::new(std::os::fd::AsFd::as_fd(port), PollFlags::empty())];
+    poll(&mut fds, PollTimeout::ZERO).is_ok_and(|n| n == 1)
+        && fds[0].revents().is_some_and(|r| r.contains(PollFlags::POLLHUP))
+}
+
 // Pinned at compile time, not in a test: `VTIME` is a `u8` of DECIseconds and
 // termios truncates silently, so a later "make it 2 seconds" edit writing `20`
 // would wrap to 2 s — or `200` to nothing — and quietly change the heartbeat
@@ -563,6 +574,19 @@ pub(crate) mod tests {
         let want = fs::canonicalize(path).unwrap_or_else(|_| path.into());
         fs::read_dir("/proc/self/fd")
             .map_or(0, |fds| fds.flatten().filter(|fd| fs::read_link(fd.path()).is_ok_and(|t| t == want)).count())
+    }
+
+    /// A device that leaves the bus must end the source as a hangup, at once,
+    /// not read as a board that went quiet.
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
+    fn a_port_whose_device_left_reports_a_hangup_not_silence() {
+        let (controller, path) = pty();
+        let mut source = DrainedSource::open(&path, 1_000_000).expect("a pty opens");
+        assert!(!source.hung_up(), "a present device has not hung up");
+        drop(controller);
+        let e = source.read_available(Duration::from_secs(2)).expect_err("a gone device is not a silence");
+        assert!(source.hung_up(), "{e}");
     }
 
     /// Whoever takes the port next (a writer that needs it to itself, a
@@ -1160,6 +1184,8 @@ pub struct DrainedSource {
     /// First read error, kept so the next `read_available` can report it
     /// instead of the thread dying silently.
     err: Arc<Mutex<Option<String>>>,
+    /// The device left the bus: an S3's USB-Serial-JTAG resetting with its chip.
+    hung_up: Arc<AtomicBool>,
     /// Write side. Separate descriptor: see `open`.
     tx: File,
     path: String,
@@ -1180,11 +1206,20 @@ impl DrainedSource {
         let buf = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let err = Arc::new(Mutex::new(None));
-        let (b, s, e) = (Arc::clone(&buf), Arc::clone(&stop), Arc::clone(&err));
+        let hung_up = Arc::new(AtomicBool::new(false));
+        let (b, s, e, left) = (Arc::clone(&buf), Arc::clone(&stop), Arc::clone(&err), Arc::clone(&hung_up));
         let reader = std::thread::spawn(move || {
             let mut chunk = [0u8; 4096];
             while !s.load(Ordering::Relaxed) {
                 match port.read(&mut chunk) {
+                    // A hung-up tty also reads 0, forever: only `POLLHUP` tells
+                    // a device that left the bus from a quiet one.
+                    Ok(0) if is_hung_up(&port) => {
+                        left.store(true, Ordering::Relaxed);
+                        *e.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(HUNG_UP.to_string());
+                        b.1.notify_all();
+                        return;
+                    }
                     // `VMIN=0`/`VTIME` makes a quiet port return 0, not an
                     // error. Keep going: silence is not the end of the stream.
                     Ok(0) => {}
@@ -1197,6 +1232,7 @@ impl DrainedSource {
                     }
                     Err(ref x) if x.kind() == io::ErrorKind::Interrupted => {}
                     Err(x) => {
+                        left.store(is_hung_up(&port), Ordering::Relaxed);
                         *e.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(x.to_string());
                         // Wake anyone waiting: a dead port must be reported
                         // now, not after their budget
@@ -1208,7 +1244,14 @@ impl DrainedSource {
                 }
             }
         });
-        Ok(Self { buf, stop, reader: Some(reader), err, tx, path: src.path })
+        Ok(Self { buf, stop, reader: Some(reader), err, hung_up, tx, path: src.path })
+    }
+
+    /// Whether the port ended because its device left the bus, which a
+    /// re-open after the device returns recovers, unlike any other read error.
+    #[must_use]
+    pub fn hung_up(&self) -> bool {
+        self.hung_up.load(Ordering::Relaxed)
     }
 
     /// The device path, for errors that must name the board.
