@@ -11,7 +11,7 @@ depend on this crate, so either can change without the other.
 
 | Module | What |
 |---|---|
-| `console` | The markers a board's console prints for a host to judge a capture by |
+| `console` | The markers a board's console prints for a host to judge a capture by. Feature `console`: the `log` backend, its line format and filter, a tap, and the drain to the board's port, which `install` takes from the BSP: UART0 on any chip, or the ESP32-S3's USB-Serial-JTAG. A host that attaches late, after a reset, still gets the boot. `panic-handler`: the panic printed, the board reset by the watchdog, and a breadcrumb the next boot reports |
 | `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 | `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
@@ -20,8 +20,7 @@ depend on this crate, so either can change without the other.
 | `heap` | Feature `monitor`: the global heap's internal regions' high-water mark, sampled where the peak plausibly is |
 
 Planned, from the code the board support crates and applications each carry:
-the panic handler, hang detection, the console, heap and PSRAM set-up, and the
-flash mode.
+hang detection, heap and PSRAM set-up, and the flash mode.
 
 `monitor`'s warning bar for a late wakeup or a long poll is 5 ms;
 `ESP32_PLATFORM_LATENCY_WARN_US` at build time sets another.
@@ -44,6 +43,8 @@ cargo run --release -p esp32-hil -- --help
 `--send <BYTES>` writes a console command once `--await-boot` has seen the
 board up, and `--capture` records the answer: `--await-boot 'esp32-platform
 firmware' --send m --capture 3 --until 'stack: main'` prints the firmware's report.
+A capture follows a board that resets itself: when an ESP32-S3's USB port
+leaves the bus with its chip, `--capture` reopens it as it comes back.
 
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
@@ -95,8 +96,9 @@ with `esp32-hil --write`, but not verified.
 
 `firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, and takes four console bytes: `v` for the identity again, `m` for the
-monitor's report, `p` to panic, `R` to reset itself. The `alt` feature builds a
+second, all through this crate's console, and takes four console bytes: `v` for
+the identity again, `m` for the monitor's report, `p` to panic, `R` to reset
+itself. A panic resets it, and the next boot reports where it panicked. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and
 `trace` one with the monitor's trace hooks. CI builds all of them.
 
