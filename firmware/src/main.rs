@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
-//! takes four console bytes. The harness's on-target tests run against it.
+//! takes four console bytes, all through the platform's console. The harness's
+//! on-target tests run against it.
 //!
 //! | Byte | Answer |
 //! |---|---|
@@ -16,24 +17,24 @@ use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::timer::timg::TimerGroup;
-use esp_println::println;
-use esp32_platform::{crash::markers::PANIC, identity, monitor::SystemMonitor};
+use esp32_platform::{
+    console::{self, markers::PREV_PANIC},
+    identity,
+    monitor::SystemMonitor,
+};
 
-mod console;
+mod port;
 
 esp32_platform::app_desc!("platform-fw");
 
 /// The line the application prints after its identity: the harness's `--banner`.
 const BANNER: &str = if cfg!(feature = "alt") { "esp32-platform firmware (alt)" } else { "esp32-platform firmware" };
 
+/// What the console logs: everything, the monitor's report being `debug`.
+const LOG: &str = "debug";
+
 /// The global heap: the monitor reports it, and esp-rtos keeps its task stacks there.
 const HEAP_BYTES: usize = 48 * 1024;
-
-#[panic_handler]
-fn panic(info: &core::panic::PanicInfo) -> ! {
-    println!("{PANIC} {info}");
-    loop {}
-}
 
 /// The monitor's application half: the thread stacks the esp-rtos fork reports.
 struct Health;
@@ -69,11 +70,15 @@ async fn main(spawner: Spawner) -> ! {
     let p = esp_hal::init(esp_hal::Config::default());
     esp_alloc::heap_allocator!(size: HEAP_BYTES);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
-    esp_println::logger::init_logger(log::LevelFilter::Debug);
+    let crumb = console::take_panic_breadcrumb();
     // Before the first line: setting UART0 up garbles what is still leaving its FIFO.
-    let mut console = console::open!(p);
-    println!("{}", identity::line());
-    println!("{BANNER}");
+    let rx = console::install(spawner, port::transport!(p), LOG).expect("the console's port comes up once");
+    let mut console = port::Console::new(rx);
+    identity::log();
+    log::info!("{BANNER}");
+    if let Some(crumb) = crumb {
+        log::warn!("{PREV_PANIC} {crumb}");
+    }
     spawner.spawn(latency_probe().expect("one latency probe"));
     drop(esp_rtos::thread::ThreadSpawner::new(RESIDENT_STACK).with_name("resident").spawn(resident));
 
@@ -81,7 +86,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut next = Instant::now() + Duration::from_secs(1);
     loop {
         match select(console.byte(), Timer::at(next)).await {
-            Either::First(Some(b'v')) => println!("{}", identity::line()),
+            Either::First(Some(b'v')) => identity::log(),
             Either::First(Some(b'm')) => Health.report(),
             Either::First(Some(b'p')) => panic!("asked to on the console"),
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
@@ -89,7 +94,7 @@ async fn main(spawner: Spawner) -> ! {
             Either::Second(()) => {
                 ticks += 1;
                 next += Duration::from_secs(1);
-                println!("tick {ticks}");
+                log::info!("tick {ticks}");
             }
         }
     }

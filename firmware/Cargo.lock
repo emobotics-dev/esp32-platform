@@ -782,18 +782,6 @@ version = "0.6.0"
 source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
 
 [[package]]
-name = "esp-println"
-version = "0.18.0"
-source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
-dependencies = [
- "document-features",
- "esp-metadata-generated",
- "esp-sync",
- "log",
- "portable-atomic",
-]
-
-[[package]]
 name = "esp-riscv-rt"
 version = "0.15.0"
 source = "git+https://github.com/emobotics-dev/esp-hal.git?rev=3853d8b7924cb847406730a9413f3a9df8b759de#3853d8b7924cb847406730a9413f3a9df8b759de"
@@ -870,11 +858,15 @@ dependencies = [
  "embassy-executor",
  "embassy-sync 0.8.0",
  "embassy-time",
+ "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-bootloader-esp-idf",
+ "esp-hal",
  "esp-rtos",
+ "esp-sync",
  "heapless 0.9.4",
  "log",
+ "portable-atomic",
  "rtos-trace",
 ]
 
@@ -895,7 +887,6 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-hal",
- "esp-println",
  "esp-rtos",
  "esp32-platform",
  "esp32-platform-build",
