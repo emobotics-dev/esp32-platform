@@ -977,6 +977,7 @@ dependencies = [
 name = "esp32-platform"
 version = "0.1.0"
 dependencies = [
+ "allocator-api2",
  "atomic-waker",
  "critical-section",
  "embassy-executor",
