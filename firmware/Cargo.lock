@@ -946,7 +946,9 @@ dependencies = [
 name = "esp32-platform"
 version = "0.1.0"
 dependencies = [
+ "allocator-api2",
  "atomic-waker",
+ "critical-section",
  "embassy-executor",
  "embassy-futures",
  "embassy-sync 0.8.0",
@@ -985,6 +987,7 @@ dependencies = [
  "esp32-platform-build",
  "log",
  "m5stack-core",
+ "static_cell",
 ]
 
 [[package]]

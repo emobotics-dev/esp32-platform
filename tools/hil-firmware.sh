@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The firmware's board pass: builds both images for <chip>, writes and replaces
-# them, takes the monitor report, a flood and a panic, then the on-target tests.
+# them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
+# report, AES, a flood, a panic and a wedge, then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
 # <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
 set -u
@@ -25,6 +26,15 @@ step build "$chip" "$main"
 step $H --board "$board" --write "$alt" --await-boot "firmware (alt)" --out "$out/write"
 step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmware" --await-boot "tick 1" --out "$out/ensure"
 step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmware" --out "$out/ensure-again"
+# The boot: each moved piece's line, in the capture that waited for the first tick.
+echo "== boot"
+t=$(ls "$out"/ensure/*transcript.log | tail -1)
+want=("psram: ok" "app core: up on AppCpu" "[wdt] armed")
+[ "$chip" = esp32 ] || want+=("flash: qio")
+for line in "${want[@]}"; do
+  grep -aqF "$line" "$t" && echo "boot: $line" || { echo "boot: no \"$line\" in $t"; echo STOPPED; exit 1; }
+done
+step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send e --capture 3 --until "aes: ok" --out "$out/aes"
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send m --capture 5 --until "stack: main" --out "$out/report"
 # A flood must make the harness refuse the capture, naming the shed lines.
 echo "== flood"
@@ -37,6 +47,12 @@ $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send p --capt
 rc=$?; t=$(ls "$out"/panic/*transcript.log | tail -1)
 grep -aE "\[PANIC\]|\[bc\] previous panic" "$t" | cut -c1-200
 [ $rc -ne 0 ] && grep -aq "\[PANIC\]" "$t" && grep -aq "\[bc\] previous panic" "$t" || { echo "panic: rc=$rc, expected the panic and its breadcrumb"; echo STOPPED; exit 1; }
+# A wedged executor: the watchdog it stopped feeding resets the chip, and no panic did.
+echo "== wedge"
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send w --capture 15 --until "reset: Some(Sys" --out "$out/wedge" >"$out/wedge.log" 2>&1
+rc=$?; t=$(ls "$out"/wedge/*transcript.log | tail -1)
+grep -aE "reset: " "$t" | tail -1 | cut -c1-200
+[ $rc -eq 0 ] && grep -aqE "reset: Some\(Sys(RtcWdt|Rwdt)\)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "wedge: rc=$rc, expected the RTC watchdog's reset and no panic"; echo STOPPED; exit 1; }
 step env ESP32_HIL_BOARD="$id" ESP32_HIL_IMAGE="$main" ESP32_HIL_PROBE=m ESP32_HIL_PROBE_REPLY="stack: main" \
   cargo test -q --release -p esp32-hil --lib -- --ignored --test-threads=1
 echo PASSED

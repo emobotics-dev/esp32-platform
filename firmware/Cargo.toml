@@ -26,12 +26,14 @@ embassy-executor = { version = "0.10.0", features = ["nightly"] }
 embassy-futures = "0.1"
 embassy-time = "0.5.1"
 embedded-io-async = "0.7"
-esp32-platform = { path = "..", features = ["identity", "monitor", "console", "panic-handler"] }
+esp32-platform = { path = "..", features = ["identity", "monitor", "console", "panic-handler", "flash", "psram", "app-core", "watchdog", "aes"] }
 # The esp-hal family at the emobotics fork revision: one source for all chips.
 esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
 esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b", features = ["unstable"] }
 esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b", features = ["embassy", "esp-alloc"] }
 log = "0.4"
+# The second core's stack.
+static_cell = "2"
 # m5stack-core's master: the CoreS3's power path, which the S3 image sets up.
 m5stack-core = { git = "https://github.com/emobotics-dev/m5stack-core.git", rev = "9fabd6ee2240bb8bbd8194b3d999a15044ffc5d1", default-features = false, optional = true }
 
