@@ -58,12 +58,12 @@ allocator-api2 = { version = "0.3.0", optional = true, default-features = false,
 # `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
 atomic-waker = { version = "1.1.2", default-features = false }
 # `flash`'s switch runs with interrupts off.
-critical-section = { version = "1", optional = true }
+critical-section = { version = "1.2", optional = true }
 embassy-executor = { version = "0.10.0", optional = true, default-features = false }
 # `select`: the USB drain waits for new lines or for the port, whichever comes.
 embassy-futures = { version = "0.1.2", optional = true }
 embassy-sync = "0.8"
-embassy-time = { version = "0.5.1", optional = true }
+embassy-time = { version = "0.5.2", optional = true }
 # The crates.io releases, so they unify with the ones the application's esp-hal patch provides.
 esp-alloc = { version = "0.11.0", optional = true, default-features = false }
 esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
@@ -73,13 +73,13 @@ esp-hal = { version = "1.2", optional = true, features = ["unstable"] }
 esp-sync = { version = "0.3", optional = true }
 embedded-io-async = { version = "0.7", optional = true }
 # The breadcrumb's words: esp-hal lets these persist in RTC memory.
-portable-atomic = { version = "1", optional = true, default-features = false }
-heapless = "0.9"
-log = "0.4"
-rtos-trace = { version = "0.2.0", optional = true }
+portable-atomic = { version = "1.15", optional = true, default-features = false }
+heapless = "0.9.4"
+log = "0.4.35"
+rtos-trace = { version = "0.2.1", optional = true }
 
 [dev-dependencies]
-critical-section = { version = "1", features = ["std"] }
+critical-section = { version = "1.2", features = ["std"] }
 
 [lints.rust]
 warnings = "deny"
