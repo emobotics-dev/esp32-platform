@@ -75,7 +75,7 @@ impl Ring {
             return;
         }
         for &b in bytes {
-            self.buf[self.head] = b;
+            self.buf[self.head & MASK] = b;
             self.head = self.head.wrapping_add(1) & MASK;
             self.written = self.written.wrapping_add(1);
             if self.full {
@@ -90,14 +90,16 @@ impl Ring {
         }
     }
 
-    /// Copy `bytes`, which fit, in at most two slices: the lock is held for this.
+    /// Copy `bytes`, which fit, from the head on and around the end. Indexed
+    /// through the mask only: a panic reachable here re-enters the panic path.
     fn append(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
-        let (first, rest) = bytes.split_at(bytes.len().min(RING_SIZE.saturating_sub(self.head)));
-        self.buf[self.head..][..first.len()].copy_from_slice(first);
-        self.buf[..rest.len()].copy_from_slice(rest);
+        let (front, back) = self.buf.split_at_mut(self.head & MASK);
+        for (dst, &src) in back.iter_mut().chain(front).zip(bytes) {
+            *dst = src;
+        }
         self.head = self.head.wrapping_add(bytes.len()) & MASK;
         self.written = self.written.wrapping_add(len_u32(bytes.len()));
         self.full = self.head == self.tail;
@@ -194,7 +196,11 @@ impl Ring {
             RING_SIZE.saturating_sub(self.tail)
         };
         let n = n_contig.min(dst.len()).min(self.to_next_gap().unwrap_or(usize::MAX));
-        dst[..n].copy_from_slice(&self.buf[self.tail..][..n]);
+        let tail = self.tail & MASK;
+        let src = self.buf.get(tail..).unwrap_or(&[]);
+        for (d, &s) in dst.iter_mut().zip(src).take(n) {
+            *d = s;
+        }
         self.tail = self.tail.wrapping_add(n) & MASK;
         self.read = self.read.wrapping_add(len_u32(n));
         if n > 0 {

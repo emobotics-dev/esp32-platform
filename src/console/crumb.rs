@@ -62,20 +62,36 @@ struct TrapScan {
     fields: [Option<u32>; 2],
 }
 
+/// `b` as a digit of `radix`, up to 16: `char::to_digit` asserts its radix,
+/// and a panic here re-enters the panic being recorded.
+fn digit(b: u8, radix: u32) -> Option<u32> {
+    let d = match b {
+        b'0'..=b'9' => b.wrapping_sub(b'0'),
+        b'a'..=b'f' => b.wrapping_sub(b'a' - 10),
+        b'A'..=b'F' => b.wrapping_sub(b'A' - 10),
+        _ => return None,
+    };
+    Some(u32::from(d)).filter(|&d| d < radix)
+}
+
 impl TrapScan {
     fn byte(&mut self, b: u8) {
         if let Some((field, radix, value)) = self.reading {
-            if let Some(digit) = char::from(b).to_digit(radix) {
+            if let Some(digit) = digit(b, radix) {
                 self.reading = Some((field, radix, value.wrapping_mul(radix).wrapping_add(digit)));
                 return;
             }
             self.finish();
         }
         for (matched, &(name, field, radix)) in self.matched.iter_mut().zip(&TRAP_FIELDS) {
-            *matched = if name[*matched] == b { matched.saturating_add(1) } else { usize::from(name[0] == b) };
+            *matched = if name.get(*matched) == Some(&b) {
+                matched.saturating_add(1)
+            } else {
+                usize::from(name.first() == Some(&b))
+            };
             if *matched == name.len() {
                 *matched = 0;
-                if self.fields[field].is_none() {
+                if self.fields.get(field).is_some_and(Option::is_none) {
                     self.reading = Some((field, radix, 0));
                 }
             }
@@ -84,8 +100,10 @@ impl TrapScan {
 
     /// Keep the value being read, if any.
     fn finish(&mut self) {
-        if let Some((field, _, value)) = self.reading.take() {
-            self.fields[field] = Some(value);
+        if let Some((field, _, value)) = self.reading.take()
+            && let Some(slot) = self.fields.get_mut(field)
+        {
+            *slot = Some(value);
         }
     }
 }
@@ -252,10 +270,12 @@ fn len_u32(n: usize) -> u32 {
 }
 
 /// `bytes` into `words`, little-endian, from byte `at` on.
+/// Bytes past `words` are not kept: this runs inside the panic, where an index
+/// panic would re-enter it.
 fn pack(words: &mut [u32], at: usize, bytes: &[u8]) {
     for (i, &b) in (at..).zip(bytes) {
         let shift = (i & 3) << 3;
-        let word = &mut words[i >> 2];
+        let Some(word) = words.get_mut(i >> 2) else { return };
         *word = *word & !(0xff << shift) | u32::from(b) << shift;
     }
 }

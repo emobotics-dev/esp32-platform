@@ -13,7 +13,7 @@ use portable_atomic::AtomicU32;
 use super::{
     context::Claimed,
     crumb::{self, Crumb},
-    queue::RING,
+    queue::with_ring,
     transport::{port, wait_sent, write_backlog_by_register, write_by_register},
 };
 use crate::crash::markers::PANIC;
@@ -39,6 +39,8 @@ const RESET_AFTER: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(
 
 /// The chunk the panic drains the ring through, never on the panicking stack.
 static CHUNK: Claimed<[u8; 64]> = Claimed::new([0; 64]);
+/// The crumb as it is encoded, off the panicking stack too.
+static WORDS: Claimed<[u32; crumb::WORDS]> = Claimed::new([0; crumb::WORDS]);
 
 /// Read and clear the previous run's breadcrumb. Call once, at boot, before any
 /// task runs. `None` on a boot no panic preceded.
@@ -69,7 +71,9 @@ struct IntoRing;
 
 impl fmt::Write for IntoRing {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        RING.lock(|r| r.borrow_mut().write(s.as_bytes()));
+        // A ring held by the code that panicked is skipped, not re-borrowed:
+        // that would panic in here again.
+        let _ = with_ring(|r| r.write(s.as_bytes()));
         Ok(())
     }
 }
@@ -86,23 +90,39 @@ pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // The first panic prints and leaves the crumb. A second, on the other core
     // or inside the first one's formatting, only helps drain.
     if !FIRST.swap(true, Ordering::AcqRel) {
-        let (file, line, column) = info.location().map_or(("?", 0, 0), |l| (l.file(), l.line(), l.column()));
-        let mut digest = Digest(0x811c_9dc5);
-        let _ = write!(digest, "{}", info.message());
-        let mut words = [0; crumb::WORDS];
-        crumb::encode(&mut words, file, line, column, info.message(), digest.0, crumb::trap_of(info.message()));
-        store_crumb(&words);
-        let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
+        record(info);
     }
+    drain()
+}
+
+/// The first panic's crumb and print. Not inlined: its frame is gone before
+/// [`drain`] runs, so the two never stack.
+#[inline(never)]
+fn record(info: &core::panic::PanicInfo<'_>) {
+    let (file, line, column) = info.location().map_or(("?", 0, 0), |l| (l.file(), l.line(), l.column()));
+    let mut digest = Digest(0x811c_9dc5);
+    let _ = write!(digest, "{}", info.message());
+    let trap = crumb::trap_of(info.message());
+    let _ = WORDS.with(|words| {
+        words.fill(0);
+        crumb::encode(words, file, line, column, info.message(), digest.0, trap);
+        store_crumb(words);
+    });
+    let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
+}
+
+/// Write out the backlog and the ring by register, then wait for the reset.
+#[inline(never)]
+fn drain() -> ! {
     let port = port();
     write_backlog_by_register(port);
     let _ = CHUNK.with(|chunk| {
         loop {
-            let n = RING.lock(|r| r.borrow_mut().read_and_consume(chunk));
+            let n = with_ring(|r| r.read_and_consume(chunk)).unwrap_or(0);
             if n == 0 {
                 break;
             }
-            write_by_register(port, &chunk[..n]);
+            write_by_register(port, chunk.get(..n).unwrap_or(&[]));
         }
     });
     wait_sent(port);

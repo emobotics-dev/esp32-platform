@@ -27,6 +27,13 @@ use super::{
 /// most two copies and some indices, never across an `.await`.
 pub(super) static RING: Mutex<RawMutex, RefCell<Ring>> = Mutex::new(RefCell::new(Ring::new()));
 
+/// `f` on the ring, or `None` when the ring is borrowed already: only code
+/// re-entered from inside a borrow, by a panic there, finds it so. A borrow
+/// that panicked instead would re-enter the panic path.
+pub(super) fn with_ring<R>(f: impl FnOnce(&mut Ring) -> R) -> Option<R> {
+    RING.lock(|r| r.try_borrow_mut().ok().map(|mut r| f(&mut r)))
+}
+
 /// Raised after every ring write, so the drain resumes when the ring was empty.
 pub(super) static DRAIN: Signal<RawMutex, ()> = Signal::new();
 
@@ -72,7 +79,7 @@ pub async fn flushed() {
 /// Mark a line lost to a nested context.
 fn nested() {
     NESTED.fetch_add(1, Ordering::Relaxed);
-    RING.lock(|r| r.borrow_mut().write_line(NESTED_MARK.as_bytes()));
+    let _ = with_ring(|r| r.write_line(NESTED_MARK.as_bytes()));
 }
 
 /// Format a line and queue it, shed whole if the ring has no room. Never waits.
@@ -80,7 +87,7 @@ pub(super) fn push_line(level: &str, args: core::fmt::Arguments<'_>) {
     let now = embassy_time::Instant::now();
     let pushed = with_line(|line| {
         line::format_into(line, now.as_secs(), now.as_millis(), level, args);
-        RING.lock(|r| r.borrow_mut().write_line(line.as_bytes()));
+        let _ = with_ring(|r| r.write_line(line.as_bytes()));
     });
     if pushed.is_none() {
         nested();
@@ -100,14 +107,14 @@ pub async fn send_line(args: core::fmt::Arguments<'_>) {
         // whole line is written; LINE_CAP < RING_SIZE, so it fits once drained.
         let wrote = with_line(|line| {
             line::format_into(line, now.as_secs(), now.as_millis(), "INFO ", args);
-            RING.lock(|r| {
-                let mut r = r.borrow_mut();
+            with_ring(|r| {
                 let fits = r.free() >= line.len();
                 if fits {
                     r.write(line.as_bytes());
                 }
                 fits
             })
+            .unwrap_or(false)
         });
         match wrote {
             Some(true) => break,
@@ -154,8 +161,7 @@ pub async fn send_record(text: &str) -> Result<(), RecordError> {
     }
     loop {
         let head = head();
-        let wrote = RING.lock(|r| {
-            let mut r = r.borrow_mut();
+        let wrote = with_ring(|r| {
             let fits = r.free() >= len;
             if fits {
                 r.write(head.as_bytes());
@@ -163,7 +169,8 @@ pub async fn send_record(text: &str) -> Result<(), RecordError> {
                 r.write(b"\r\n");
             }
             fits
-        });
+        })
+        .unwrap_or(false);
         if wrote {
             DRAIN.signal(());
             return Ok(());

@@ -73,7 +73,8 @@ impl<const N: usize> Backlog<N> {
             return rest;
         }
         let contiguous = self.len.min(N.saturating_sub(self.start));
-        &self.buf[self.start..][..contiguous]
+        // Indexed through `get`: a panic here re-enters the panic that drains it.
+        self.buf.get(self.start..).and_then(|b| b.get(..contiguous)).unwrap_or(&[])
     }
 
     /// The port took the first `n` bytes of [`Backlog::pending`].

@@ -19,7 +19,7 @@ use heapless::String;
 
 use super::{
     logger, markers,
-    queue::{DRAIN, EMPTY, HAS_DRAIN, RING, SPACE, TAP},
+    queue::{DRAIN, EMPTY, HAS_DRAIN, SPACE, TAP, with_ring},
 };
 
 /// The board's console port, handed to [`install`].
@@ -172,12 +172,12 @@ async fn drain<O: Out>(mut out: O) {
     let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
     loop {
-        let (n, new_dropped, new_shed) = RING.lock(|r| {
-            let mut r = r.borrow_mut();
+        let (n, new_dropped, new_shed) = with_ring(|r| {
             let new_shed = r.take_shed();
             let n = r.read_and_consume(&mut scratch);
             (n, r.take_dropped(), new_shed)
-        });
+        })
+        .unwrap_or((0, 0, 0));
         dropped = dropped.saturating_add(new_dropped);
         shed = shed.saturating_add(new_shed);
         // Rate-limited: under a storm, a mark per slice would slow the drain and
@@ -229,6 +229,12 @@ mod usb {
 
     /// Holds a boot's lines for a host that attaches after the reset.
     static BACKLOG: Mutex<RawMutex, RefCell<Backlog<4096>>> = Mutex::new(RefCell::new(Backlog::new()));
+
+    /// `f` on the backlog, or `None` when a panic re-entered from inside a
+    /// borrow of it: as [`super::super::queue::with_ring`].
+    fn with_backlog<R>(f: impl FnOnce(&mut Backlog<4096>) -> R) -> Option<R> {
+        BACKLOG.lock(|b| b.try_borrow_mut().ok().map(|mut b| f(&mut b)))
+    }
 
     /// The host took nothing for this long: it is not reading, and `flushed`
     /// stops waiting for it until it takes something again.
@@ -285,11 +291,10 @@ mod usb {
                 self.unread = false;
             }
             let in_flight = &mut self.in_flight;
-            BACKLOG.lock(|b| {
-                let mut b = b.borrow_mut();
+            let _ = with_backlog(|b| {
                 let pending = b.pending();
                 let n = pending.len().min(PACKET);
-                let _fits = in_flight.extend_from_slice(&pending[..n]);
+                let _fits = in_flight.extend_from_slice(pending.get(..n).unwrap_or(&[]));
                 b.consume(n);
             });
             if !self.in_flight.is_empty() {
@@ -310,13 +315,13 @@ mod usb {
         }
 
         fn is_empty(&self) -> bool {
-            self.in_flight.is_empty() && BACKLOG.lock(|b| b.borrow().is_empty())
+            self.in_flight.is_empty() && with_backlog(|b| b.is_empty()).unwrap_or(false)
         }
     }
 
     impl Out for Usb {
         async fn put(&mut self, bytes: &[u8]) {
-            BACKLOG.lock(|b| b.borrow_mut().push(bytes));
+            let _ = with_backlog(|b| b.push(bytes));
             self.offer();
         }
 
@@ -344,8 +349,7 @@ mod usb {
 
     /// Write the backlog out by register, for a panic: it is older than the ring.
     pub(in super::super) fn write_backlog_by_register() {
-        BACKLOG.lock(|b| {
-            let mut b = b.borrow_mut();
+        let _ = with_backlog(|b| {
             loop {
                 let (n, sent) = {
                     let pending = b.pending();
