@@ -45,7 +45,7 @@ impl fmt::Display for Line<'_> {
 #[doc(hidden)]
 pub use esp_bootloader_esp_idf as __bootloader;
 
-/// The descriptor [`app_desc!`] placed in this image.
+/// The descriptor [`app_desc!`](crate::app_desc!) placed in this image.
 ///
 /// Read through its linker symbol, so `app_elf_sha256` is the value the image
 /// writer patched in after linking, not the zeros the compiler saw.

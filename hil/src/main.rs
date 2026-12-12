@@ -271,6 +271,12 @@ struct Cli {
     #[arg(long, value_name = "SUB")]
     await_boot: Option<String>,
 
+    /// Send these bytes once the board is up, then capture its answer
+    // A byte sent before the firmware listens is lost without a trace, so the
+    // wait for it is required, and so is the capture that records the answer.
+    #[arg(long, value_name = "BYTES", requires_all = ["await_boot", "capture"], conflicts_with = "read_identity")]
+    send: Option<String>,
+
     /// Capture for this many seconds
     #[arg(long, value_name = "SECS")]
     capture: Option<u64>,
@@ -580,6 +586,14 @@ fn run(cli: &Cli) -> Result<(), String> {
         println!("esp32-hil: board up — {line}");
     }
 
+    if let Some(bytes) = &cli.send {
+        l.source_mut()
+            .ok_or_else(|| format!("{}: detached, cannot send", target.board.port))?
+            .send(bytes.as_bytes())
+            .map_err(|e| format!("{}: send {bytes:?}: {e}", target.board.port))?;
+        println!("esp32-hil: sent {bytes:?}");
+    }
+
     if let Some(secs) = cli.capture.map(Duration::from_secs) {
         let until = cli.until.as_deref().unwrap_or(NEVER);
         note(quiet, &format!("esp32-hil: capturing for {secs:?}"));
@@ -718,6 +732,15 @@ mod cli {
     fn until_is_refused_without_a_capture_to_bound() {
         assert!(parse(&["--board", "b", "--read-identity", "--until", "done"]).is_err());
         assert!(parse(&["--board", "b", "--capture", "5", "--until", "done"]).is_ok());
+    }
+
+    /// A byte sent before the firmware is up is lost, and an answer nobody captures is unseen.
+    #[test]
+    fn send_needs_the_boot_awaited_and_a_capture() {
+        assert!(parse(&["--board", "b", "--capture", "5", "--send", "m"]).is_err(), "needs --await-boot");
+        assert!(parse(&["--board", "b", "--await-boot", "up", "--send", "m"]).is_err(), "needs --capture");
+        let cli = parse(&["--board", "b", "--await-boot", "up", "--send", "m", "--capture", "5"]).expect("parses");
+        assert_eq!(cli.send.as_deref(), Some("m"));
     }
 
     /// `--read-identity` exits once it has printed, so an action after it never ran.
