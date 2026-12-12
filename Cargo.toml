@@ -22,9 +22,22 @@ exec-trace = ["monitor", "dep:embassy-executor", "embassy-executor/trace"]
 # Per-thread CPU accounting from esp-rtos's scheduler hooks. esp-rtos's own
 # `rtos-trace` compiles only with its `embassy`, which `monitor`'s probe needs anyway.
 rtos-trace = ["monitor", "dep:rtos-trace", "dep:esp-rtos", "esp-rtos/rtos-trace", "esp-rtos/embassy"]
-esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32"]
-esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3"]
-esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31"]
+# The console (`console`): the `log` backend, its ring and the task that drains it to
+# a UART or the USB-Serial-JTAG, the panic print and the breadcrumb a panic leaves.
+console = [
+    "dep:esp-hal",
+    "dep:esp-sync",
+    "dep:embassy-time",
+    "dep:embassy-executor",
+    "embassy-executor/nightly",
+    "dep:embedded-io-async",
+    "dep:portable-atomic",
+]
+# The `#[panic_handler]`, printing through the console. One crate in a binary may define it.
+panic-handler = ["console"]
+esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
+esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
+esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-sync?/esp32s31"]
 
 [dependencies]
 # `turn`'s per-lane waker: lock-free, where embassy-sync's takes a critical section.
@@ -36,6 +49,12 @@ embassy-time = { version = "0.5.1", optional = true }
 esp-alloc = { version = "0.11.0", optional = true, default-features = false }
 esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
 esp-rtos = { version = "0.4.0", optional = true, default-features = false }
+# `unstable`: the console's transports, register blocks, RTC watchdog and core parking.
+esp-hal = { version = "1.2", optional = true, features = ["unstable"] }
+esp-sync = { version = "0.3", optional = true }
+embedded-io-async = { version = "0.7", optional = true }
+# The breadcrumb's words: esp-hal lets these persist in RTC memory.
+portable-atomic = { version = "1", optional = true, default-features = false }
 heapless = "0.9"
 log = "0.4"
 rtos-trace = { version = "0.2.0", optional = true }

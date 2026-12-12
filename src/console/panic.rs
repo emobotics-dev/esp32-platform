@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A panic: printed whole through the console, a breadcrumb left for the next
+//! boot, then the chip reset by its RTC watchdog.
+
+use core::{
+    fmt::{self, Write as _},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use esp_hal::system::Cpu;
+use portable_atomic::AtomicU32;
+
+use super::{
+    context::Claimed,
+    crumb::{self, Crumb},
+    queue::RING,
+    transport::{port, wait_sent, write_by_register},
+};
+use crate::crash::markers::PANIC;
+
+/// The breadcrumb, laid out by [`crumb`]. Persistent RTC-fast RAM is left alone
+/// by the reset that ends a panic, so the next boot finds it. `portable_atomic`'s,
+/// the words esp-hal lets persist.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static CRUMB: [AtomicU32; crumb::WORDS] = [const { AtomicU32::new(0) }; crumb::WORDS];
+
+fn load_crumb() -> [u32; crumb::WORDS] {
+    core::array::from_fn(|i| CRUMB[i].load(Ordering::Relaxed))
+}
+
+fn store_crumb(words: &[u32; crumb::WORDS]) {
+    for (cell, &word) in CRUMB.iter().zip(words) {
+        cell.store(word, Ordering::Relaxed);
+    }
+}
+
+/// How long the panic print may take before the watchdog resets the chip.
+const RESET_AFTER: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(1);
+
+/// The chunk the panic drains the ring through, never on the panicking stack.
+static CHUNK: Claimed<[u8; 64]> = Claimed::new([0; 64]);
+
+/// Read and clear the previous run's breadcrumb. Call once, at boot, before any
+/// task runs. `None` on a boot no panic preceded.
+#[must_use = "the breadcrumb is cleared: report it"]
+pub fn take_panic_breadcrumb() -> Option<Crumb> {
+    let mut words = load_crumb();
+    let found = crumb::decode(&words);
+    crumb::clear(&mut words);
+    store_crumb(&words);
+    found
+}
+
+/// FNV-1a, over a text written in pieces: the message's digest in the crumb.
+struct Digest(u32);
+
+impl fmt::Write for Digest {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for b in s.bytes() {
+            self.0 = (self.0 ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+        Ok(())
+    }
+}
+
+/// Into the ring as formatted, so no buffer caps the message: an exception's
+/// register dump runs past any line.
+struct IntoRing;
+
+impl fmt::Write for IntoRing {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        RING.lock(|r| r.borrow_mut().write(s.as_bytes()));
+        Ok(())
+    }
+}
+
+/// End the program on a panic: arm the reset, print `info` after what the
+/// console holds, leave the breadcrumb, drain the console by register, and wait
+/// for the reset. Under a debugger no reset comes: the chip halts for it.
+///
+/// For the application's `#[panic_handler]`; the `panic-handler` feature
+/// provides one.
+pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    static FIRST: AtomicBool = AtomicBool::new(false);
+    arm_reset();
+    // The first panic prints and leaves the crumb. A second, on the other core
+    // or inside the first one's formatting, only helps drain.
+    if !FIRST.swap(true, Ordering::AcqRel) {
+        let (file, line, column) = info.location().map_or(("?", 0, 0), |l| (l.file(), l.line(), l.column()));
+        let mut digest = Digest(0x811c_9dc5);
+        let _ = write!(digest, "{}", info.message());
+        let mut words = [0; crumb::WORDS];
+        crumb::encode(&mut words, file, line, column, info.message(), digest.0, crumb::trap_of(info.message()));
+        store_crumb(&words);
+        let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
+    }
+    let port = port();
+    let _ = CHUNK.with(|chunk| {
+        loop {
+            let n = RING.lock(|r| r.borrow_mut().read_and_consume(chunk));
+            if n == 0 {
+                break;
+            }
+            write_by_register(port, &chunk[..n]);
+        }
+    });
+    wait_sent(port);
+    halt()
+}
+
+/// The handler the `panic-handler` feature provides.
+#[cfg(feature = "panic-handler")]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    on_panic(info)
+}
+
+/// Arm the RTC watchdog for [`RESET_AFTER`], unless a debugger is attached.
+///
+/// The reset takes no lock: whatever panicked, or the other core, may hold it.
+/// `software_reset` takes the clock tree's and can panic or wait there.
+fn arm_reset() {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    // Once: a panic raised in here comes back through `on_panic`.
+    if esp_hal::debugger::debugger_connected() || ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: the application that owned the watchdog has ended in this panic.
+    let timer = unsafe { esp_hal::peripherals::RTC_TIMER::steal() };
+    let mut rwdt = esp_hal::rtc_cntl::Rtc::new(timer).rwdt;
+    // Fed first: the application may have armed it, its count past ours.
+    rwdt.feed();
+    rwdt.set_timeout(esp_hal::rtc_cntl::RwdtStage::Stage0, RESET_AFTER);
+    rwdt.enable();
+}
+
+/// Wait for the reset with nothing left running that could feed the watchdog.
+fn halt() -> ! {
+    // SAFETY: never released; the chip resets, or a debugger takes over.
+    let _ = unsafe { esp_sync::raw::RawLock::enter(&esp_sync::raw::SingleCoreInterruptLock) };
+    let other = match Cpu::current() {
+        Cpu::ProCpu => Cpu::AppCpu,
+        Cpu::AppCpu => Cpu::ProCpu,
+    };
+    // SAFETY: as above, nothing runs on the other core again.
+    unsafe {
+        esp_hal::system::CpuControl::new(esp_hal::peripherals::CPU_CTRL::steal()).park_core(other);
+    }
+    loop {
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    }
+}

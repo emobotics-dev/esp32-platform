@@ -982,11 +982,15 @@ dependencies = [
  "embassy-executor",
  "embassy-sync 0.8.0",
  "embassy-time",
+ "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-bootloader-esp-idf",
+ "esp-hal",
  "esp-rtos",
+ "esp-sync",
  "heapless 0.9.4",
  "log",
+ "portable-atomic",
  "rtos-trace",
 ]
 
