@@ -5,7 +5,10 @@
 //! it is.** Deciding whether to flash it fails that sentence
 //! ([`crate::flash`]), and so does judging a run ([`crate::gate`]).
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use crate::{
     identity::{self, Identity},
@@ -143,12 +146,35 @@ pub(crate) fn after_probe_rs(probe: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Where each probe-rs reset call of this process logs, if anywhere: set once
+/// from `--probe-rs-log`, as a run's write log is.
+static RESET_LOG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static RESET_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Have every later probe-rs reset or park call log beside `log`, one file each.
+pub fn log_probe_rs_resets(log: PathBuf) {
+    let _ = RESET_LOG.set(log);
+}
+
+/// `--log-file` for the next call, `<log>.reset-<n>-<command>.log`: a failing
+/// call and the one after it are what tell a timeout apart.
+fn reset_log_args(command: &str) -> Vec<String> {
+    RESET_LOG.get().map_or_else(Vec::new, |log| {
+        reset_log_file(log, RESET_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), command)
+    })
+}
+
+fn reset_log_file(log: &Path, n: usize, command: &str) -> Vec<String> {
+    vec!["--log-file".into(), format!("{}.reset-{n}-{command}.log", log.display())]
+}
+
 /// Run a probe-rs reset plan against `probe`.
 fn run_probe_rs(id: &str, probe: Option<&str>, plan: &[Vec<String>]) -> Result<(), String> {
     check_probe_rs()?;
     let ran = plan.iter().try_for_each(|args| {
         let out = std::process::Command::new("probe-rs")
             .args(args)
+            .args(reset_log_args(&args[0]))
             .output()
             .map_err(|e| format!("cannot run probe-rs: {e} — is it installed?"))?;
         if out.status.success() {
@@ -1051,6 +1077,16 @@ mod tests {
 
     /// The ROM's verdict ends the wait, banner named or not: a budget this long
     /// would otherwise be waited out before the write a blank board needs.
+    /// Each call its own file, numbered in the order they ran.
+    #[test]
+    fn each_reset_call_logs_to_its_own_file() {
+        let log = Path::new("out/b-20261213T080000.000Z-probe-rs.log");
+        assert_eq!(
+            reset_log_file(log, 3, "write"),
+            ["--log-file", "out/b-20261213T080000.000Z-probe-rs.log.reset-3-write.log"]
+        );
+    }
+
     #[test]
     fn a_rom_that_reports_no_image_is_no_application_at_once() {
         const BUDGET: Duration = Duration::from_secs(3);

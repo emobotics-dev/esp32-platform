@@ -314,8 +314,8 @@ struct Cli {
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
 
-    /// Keep probe-rs's own trace of a write next to the transcript: hundreds
-    /// of MB per write, so only for a write that is being diagnosed.
+    /// Keep probe-rs's own trace of a write, and of each reset or park, next to
+    /// the transcript: hundreds of MB per write, so only for a run being diagnosed.
     #[arg(long)]
     probe_rs_log: bool,
 
@@ -479,6 +479,7 @@ fn run(cli: &Cli, transcript: &mut Option<PathBuf>) -> Result<(), String> {
     target.flash.stderr_log = Some(files.writer_stderr.clone());
     if cli.probe_rs_log {
         target.flash.tool_log = Some(files.probe_rs.clone());
+        board::log_probe_rs_resets(files.probe_rs.clone());
     }
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
     *transcript = Some(cap.clone());
