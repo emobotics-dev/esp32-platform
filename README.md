@@ -57,7 +57,9 @@ leaves the bus with its chip, `--capture` reopens it as it comes back.
 
 A failed write leaves the writer's whole stderr next to the transcript, in
 `<board id>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
-of the write there; it runs to hundreds of MB, so only for a write under study.
+of the write there, and of each call that prepares an ESP32-S3 for the flash
+loader (`<log>.prepare-<read|write>-<address>.log`), the first to touch the
+running core. It runs to hundreds of MB, so only for a write under study.
 
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:

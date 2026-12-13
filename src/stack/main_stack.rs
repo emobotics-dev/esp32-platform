@@ -9,10 +9,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use super::{GUARD_RESERVE, PAINT, first_touched};
-
-/// Left unpainted below the stack pointer, for the painting loop's own frame.
-const BELOW_SP: usize = 256;
+use super::{BELOW_SP, GUARD_RESERVE, PAINT, first_touched, stack_pointer};
 
 /// Whether [`paint_main_stack`] ran, so [`main_stack_margin`] never reports a
 /// number read off memory nobody painted.
@@ -24,21 +21,6 @@ fn bounds() -> (usize, usize) {
         static _stack_end_cpu0: u32;
     }
     (&raw const _stack_end_cpu0 as usize, &raw const _stack_start_cpu0 as usize)
-}
-
-fn stack_pointer() -> usize {
-    let sp: usize;
-    #[cfg(target_arch = "riscv32")]
-    // SAFETY: reads a register, touches no memory.
-    unsafe {
-        core::arch::asm!("mv {0}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(target_arch = "xtensa")]
-    // SAFETY: reads a register, touches no memory.
-    unsafe {
-        core::arch::asm!("mov {0}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
-    }
-    sp
 }
 
 /// Paint the main stack below the stack pointer.

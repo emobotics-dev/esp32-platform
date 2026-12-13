@@ -30,12 +30,17 @@ step $H --board "$board" --ensure-image "$main" --banner "esp32-platform firmwar
 echo "== boot"
 t=$(ls "$out"/ensure/*transcript.log | tail -1)
 want=("psram: ok" "app core: up on AppCpu" "[wdt] armed")
-[ "$chip" = esp32 ] || want+=("flash: qio")
+[ "$chip" = esp32 ] || want+=("flash: fetch mode qio")
 for line in "${want[@]}"; do
   grep -aqF "$line" "$t" && echo "boot: $line" || { echo "boot: no \"$line\" in $t"; echo STOPPED; exit 1; }
 done
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send e --capture 3 --until "aes: ok" --out "$out/aes"
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send m --capture 5 --until "stack: main" --out "$out/report"
+# The second core's paint: what its executor used, not the hand-off under it.
+t=$(ls "$out"/report/*transcript.log | tail -1)
+read -r used size < <(grep -aoE "stack: app core [0-9]+/[0-9]+ B" "$t" | tail -1 | grep -oE "[0-9]+" | xargs)
+[ -n "$size" ] && [ $((used * 2)) -lt "$size" ] && echo "stack: app core $used/$size B" \
+  || { echo "stack: app core \"${used:-}/${size:-}\" in $t, expected under half"; echo STOPPED; exit 1; }
 # A flood must make the harness refuse the capture, naming the shed lines.
 echo "== flood"
 $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send f --capture 4 --out "$out/flood" >"$out/flood.log" 2>&1

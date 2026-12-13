@@ -60,9 +60,9 @@ static HIGH: [Slot; Cpu::COUNT] = [const { Slot::new(String::new()) }; Cpu::COUN
 pub(super) fn with_line<R>(f: impl FnOnce(&mut String<LINE_CAP>) -> R) -> Option<R> {
     let core = Cpu::current() as usize;
     match level::current() {
-        0 => level::masking_level_1(|| LOW[core].with(f)),
-        1 => LOW[core].with(f),
-        _ => HIGH[core].with(f),
+        0 => level::masking_level_1(|| LOW.get(core)?.with(f)),
+        1 => LOW.get(core)?.with(f),
+        _ => HIGH.get(core)?.with(f),
     }
 }
 
