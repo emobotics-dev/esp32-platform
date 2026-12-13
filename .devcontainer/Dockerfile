@@ -3,7 +3,7 @@
 # esp32-platform's development environment, standalone: it builds with plain podman or
 # docker and names no tool that may run in it. The toolchain is CI's, copied from the
 # prebuilt esp-dev image (ci-images). Keep the tag in step with ci.yml's esp-ci.
-FROM ghcr.io/emobotics-dev/ci-images/esp-dev:v9 AS toolchain
+FROM ghcr.io/emobotics-dev/ci-images/esp-dev:v10 AS toolchain
 
 FROM debian:trixie-slim
 
