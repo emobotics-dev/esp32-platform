@@ -38,6 +38,8 @@ nix = { version = "0.32.0", default-features = false, features = ["term", "poll"
 inotify = { version = "0.11.5", default-features = false }
 # A trap's PC into a function and its line, from the image's DWARF.
 addr2line = "0.27.1"
+# The symbol a faulting address falls in, by each symbol's size; addr2line's own version.
+object = { version = "0.40.0", default-features = false, features = ["read", "std"] }
 
 [dev-dependencies]
 # `poll`, to read back what a test's pseudo-terminal echoes without blocking.

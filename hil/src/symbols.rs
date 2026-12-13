@@ -12,14 +12,25 @@ use std::path::Path;
 
 use esp32_platform::crash::markers::TRAP;
 
-/// An image's debug info.
-pub struct Symbols(addr2line::Loader);
+/// An image's debug info, and its sized symbols by address.
+pub struct Symbols(addr2line::Loader, Vec<(u64, u64, String)>);
 
 impl Symbols {
     /// # Errors
     /// If `elf` cannot be read or parsed.
     pub fn load(elf: &Path) -> Result<Self, String> {
-        addr2line::Loader::new(elf).map(Self).map_err(|e| format!("cannot read symbols of {}: {e}", elf.display()))
+        use object::{Object as _, ObjectSymbol as _};
+        let fail = |e: &dyn std::fmt::Display| format!("cannot read symbols of {}: {e}", elf.display());
+        let loader = addr2line::Loader::new(elf).map_err(|e| fail(&e))?;
+        let bytes = std::fs::read(elf).map_err(|e| fail(&e))?;
+        let file = object::File::parse(&*bytes).map_err(|e| fail(&e))?;
+        let mut sized: Vec<(u64, u64, String)> = file
+            .symbols()
+            .filter(|s| s.size() > 0 && s.kind() == object::SymbolKind::Data)
+            .filter_map(|s| Some((s.address(), s.size(), s.name().ok()?.to_owned())))
+            .collect();
+        sized.sort_unstable();
+        Ok(Self(loader, sized))
     }
 
     /// The function at `addr` and its line, then each function it is inlined
@@ -53,12 +64,15 @@ impl Symbols {
     }
 
     /// The symbol `addr` falls in, as `name+0xoffset`: what a faulting data
-    /// address points into.
+    /// address points into. Only a symbol whose size covers it.
     #[must_use]
     pub fn data(&self, addr: u32) -> Option<String> {
-        let symbol = self.0.find_symbol_info(u64::from(addr))?;
-        let name = addr2line::demangle_auto(symbol.name().into(), None);
-        Some(format!("{name}+{:#x}", u64::from(addr).saturating_sub(symbol.address())))
+        let addr = u64::from(addr);
+        let at = self.1.partition_point(|&(start, _, _)| start <= addr).checked_sub(1)?;
+        let (start, size, name) = self.1.get(at)?;
+        (addr < start.saturating_add(*size)).then(|| {
+            format!("{}+{:#x}", addr2line::demangle_auto(name.as_str().into(), None), addr.saturating_sub(*start))
+        })
     }
 }
 
@@ -150,6 +164,7 @@ mod tests {
     /// independent, so its load bias comes off the runtime address first.
     #[test]
     fn an_address_in_a_function_names_it() {
+        static TABLE: [u64; 4] = [1, 2, 3, 4];
         let exe = std::fs::canonicalize(std::env::current_exe().expect("this test's binary")).expect("its path");
         let maps = std::fs::read_to_string("/proc/self/maps").expect("the maps");
         let bias = maps
@@ -162,5 +177,10 @@ mod tests {
         let code = symbols.code_at(here - bias).expect("a function");
         assert!(code.contains("an_address_in_a_function_names_it"), "{code}");
         assert!(code.contains("hil/src/symbols.rs:"), "{code}");
+
+        let table = std::hint::black_box(&TABLE).as_ptr() as u64 - bias + 8;
+        let data = symbols.data(u32::try_from(table).expect("a low address")).expect("a symbol");
+        assert!(data.contains("TABLE+0x8"), "{data}");
+        assert_eq!(symbols.data(0), None, "address 0 is in no symbol");
     }
 }
