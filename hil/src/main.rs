@@ -117,6 +117,11 @@ struct AddressArgs {
     /// board addressed by `--port` with `--id` and `--chip` is written by espflash
     #[arg(long)]
     recover: bool,
+
+    /// Park the board in its ROM loader, where none of its image runs: a board
+    /// that crashes on every boot is written from there by the next run
+    #[arg(long, conflicts_with_all = ["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture"])]
+    park: bool,
 }
 
 impl AddressArgs {
@@ -250,7 +255,7 @@ impl FlashArgs {
         ArgGroup::new("action")
             .required(true)
             .multiple(true)
-            .args(["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture"])
+            .args(["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture", "park"])
     )
 )]
 struct Cli {
@@ -491,11 +496,26 @@ fn run(cli: &Cli, transcript: &mut Option<PathBuf>) -> Result<(), String> {
     // Every action here needs to see the boot, so the reset is unconditional:
     // the identity and any banner are printed once, early, and a reader that
     // attached at some other moment cannot see them and would have to guess.
-    note(quiet, "esp32-hil: resetting to catch bring-up from the start");
+    // Before the reset below: a board in a crash loop is what parking is for,
+    // and a reset that halts its core is what such a board can refuse.
+    if cli.address.park {
+        let line = board::park(&target.board, &mut l, board::Lands::RomLoader, target.banner.as_deref())?;
+        println!("esp32-hil: parked — {line}");
+        return Ok(());
+    }
+    let wants_identity = cli.read_identity || cli.expect_image.is_some() || cli.ensure_image.is_some();
+    // A write resets after it, attached, and that boot is the one shown. A reset
+    // before it would only start the old image, which a parked board must not run.
+    let write_only = cli.write.is_some() && !wants_identity;
+    if write_only {
+        note(quiet, "esp32-hil: writing without a reset first; the write's own reset shows the boot");
+    } else {
+        note(quiet, "esp32-hil: resetting to catch bring-up from the start");
+    }
     // A chatty board cannot have its boots told apart, so `--until` could match
     // a line the PREVIOUS boot printed and call a run that never got there a
     // pass. Said out loud rather than left for the reader to deduce.
-    if board::reset_attached(&target.board, &mut l)? == board::Isolation::Chatty {
+    if !write_only && board::reset_attached(&target.board, &mut l)? == board::Isolation::Chatty {
         eprintln!(
             "esp32-hil: WARNING — board {} never went quiet before the reset, so output from \
              the previous boot may still be matchable. A --until/--await-boot match may be stale.",
@@ -503,7 +523,6 @@ fn run(cli: &Cli, transcript: &mut Option<PathBuf>) -> Result<(), String> {
         );
     }
 
-    let wants_identity = cli.read_identity || cli.expect_image.is_some() || cli.ensure_image.is_some();
     if wants_identity {
         // A console hole is a property of the CAPTURE, not of the image. The
         // ESP32-S3's USB-Serial-JTAG ring overruns whenever no reader is attached
@@ -741,6 +760,15 @@ mod cli {
         assert!(parse(&["--board", "b", "--serial", "abc", "--read-identity"]).is_err());
         assert!(parse(&["--mac", "AA:BB", "--serial", "abc", "--read-identity"]).is_err());
         assert!(parse(&["--serial", "abc", "--port", "/dev/x", "--id", "i", "--read-identity"]).is_err());
+    }
+
+    /// Parking is an action of its own: what would follow it runs the image it
+    /// exists to keep from running.
+    #[test]
+    fn parking_is_an_action_alone() {
+        assert!(parse(&["--board", "b", "--park"]).is_ok());
+        assert!(parse(&["--board", "b", "--park", "--write", "x.elf"]).is_err());
+        assert!(parse(&["--board", "b", "--park", "--capture", "3"]).is_err());
     }
 
     /// A lock keyed to a tty index would let two runs claim one board under two
