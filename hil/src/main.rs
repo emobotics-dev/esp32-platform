@@ -44,6 +44,7 @@ use esp32_hil::{
     identity,
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
+    runlog,
     serial::{self, DrainedSource},
 };
 
@@ -302,7 +303,8 @@ struct Cli {
     #[arg(long, value_name = "SECS")]
     await_present: Option<u64>,
 
-    /// Directory for transcripts
+    /// Directory for each run's transcript and logs; `<board>-transcript.log`
+    /// links to the latest
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
 
@@ -445,12 +447,20 @@ fn run(cli: &Cli) -> Result<(), String> {
     // ONE listener for the whole run, streamed from the first byte rather than
     // written at the end: a run that dies is exactly the run whose transcript
     // matters.
-    let cap = cli.out.join(format!("{}-transcript.log", target.board.id.replace(':', "-")));
-    target.flash.stderr_log = Some(cli.out.join(format!("{}-writer-stderr.log", target.board.id.replace(':', "-"))));
+    let files = runlog::RunFiles::new(&cli.out, &target.board.id, std::time::SystemTime::now());
+    let cap = files.transcript.clone();
+    target.flash.stderr_log = Some(files.writer_stderr.clone());
     if cli.probe_rs_log {
-        target.flash.tool_log = Some(cli.out.join(format!("{}-probe-rs.log", target.board.id.replace(':', "-"))));
+        target.flash.tool_log = Some(files.probe_rs.clone());
     }
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
+    runlog::link_latest(&cli.out, &target.board.id, &cap)
+        .map_err(|e| format!("cannot link {}: {e}", runlog::latest(&cli.out, &target.board.id).display()))?;
+    match runlog::prune(&cli.out, &target.board.id, &files.stamp) {
+        Ok(0) => {}
+        Ok(n) => note(quiet, &format!("esp32-hil: removed {n} files of older runs of {}", target.board.id)),
+        Err(e) => eprintln!("esp32-hil: note — older runs of {} were not pruned: {e}", target.board.id),
+    }
     let port = attach(&target.board, cli.await_present)?;
     let mut l = Listener::new(port).streaming_to(Box::new(sink));
     note(quiet, &format!("esp32-hil: streaming transcript -> {}", cap.display()));

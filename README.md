@@ -55,8 +55,11 @@ firmware' --send m --capture 3 --until 'stack: main'` prints the firmware's repo
 A capture follows a board that resets itself: when an ESP32-S3's USB port
 leaves the bus with its chip, `--capture` reopens it as it comes back.
 
-A failed write leaves the writer's whole stderr next to the transcript, in
-`<board id>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
+Each run writes its own files under `--out`, named
+`<board id>-<UTC start>-<kind>.log`, and `<board id>-transcript.log` links to
+the latest transcript. A board's oldest runs are removed once its runs pass
+256 MiB or 500 runs. A failed write leaves the writer's whole stderr next to the
+transcript, in `<board id>-<UTC start>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
 of the write there, and of each call that prepares an ESP32-S3 for the flash
 loader (`<log>.prepare-<read|write>-<address>.log`), the first to touch the
 running core. It runs to hundreds of MB, so only for a write under study.
