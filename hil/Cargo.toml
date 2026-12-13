@@ -44,3 +44,5 @@ object = { version = "0.40.0", default-features = false, features = ["read", "st
 [dev-dependencies]
 # `poll`, to read back what a test's pseudo-terminal echoes without blocking.
 nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }
+# `write`, to build an ELF with an unloaded section for a symbol test.
+object = { version = "0.40.0", default-features = false, features = ["read", "std", "write"] }

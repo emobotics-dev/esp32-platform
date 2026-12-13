@@ -27,6 +27,7 @@ impl Symbols {
         let mut sized: Vec<(u64, u64, String)> = file
             .symbols()
             .filter(|s| s.size() > 0 && s.kind() == object::SymbolKind::Data)
+            .filter(|s| s.section_index().and_then(|i| file.section_by_index(i).ok()).is_some_and(|sec| loaded(&sec)))
             .filter_map(|s| Some((s.address(), s.size(), s.name().ok()?.to_owned())))
             .collect();
         sized.sort_unstable();
@@ -113,6 +114,13 @@ pub fn explain(symbols: &Symbols, traps: &[(u32, Option<u32>)]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `section` is in memory at run time: an image's metadata sections
+/// sit at address 0 and hold symbols no running code can touch.
+fn loaded(section: &object::Section<'_, '_>) -> bool {
+    use object::ObjectSection as _;
+    matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags & object::elf::SHF_ALLOC == object::elf::SHF_ALLOC)
+}
+
 /// Where the toolchain's copy of the standard library's sources lives.
 const STD_SOURCES: &str = "/rustlib/src/rust/library/";
 
@@ -182,5 +190,41 @@ mod tests {
         let data = symbols.data(u32::try_from(table).expect("a low address")).expect("a symbol");
         assert!(data.contains("TABLE+0x8"), "{data}");
         assert_eq!(symbols.data(0), None, "address 0 is in no symbol");
+    }
+
+    /// An image's metadata sits at address 0 next to nothing the code can
+    /// touch, as `bootloader.NAME` does in esp-bootloader-esp-idf's images.
+    #[test]
+    fn only_a_loaded_symbol_names_an_address() {
+        use object::{
+            Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+            write::{Object, Symbol, SymbolSection},
+        };
+        let mut elf = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        for (section, name, kind, offset) in
+            [(&b".espressif.metadata"[..], "NAME", SectionKind::Other, 0), (b".data", "STATE", SectionKind::Data, 8)]
+        {
+            let id = elf.add_section(Vec::new(), section.to_vec(), kind);
+            let symbol = Symbol {
+                name: name.into(),
+                value: 0,
+                size: 0,
+                kind: SymbolKind::Data,
+                scope: SymbolScope::Dynamic,
+                weak: false,
+                section: SymbolSection::Undefined,
+                flags: SymbolFlags::None,
+            };
+            let symbol = elf.add_symbol(symbol);
+            elf.append_section_data(id, &[0; 8][..offset], 1);
+            elf.add_symbol_data(symbol, id, b"esp-idf", 1);
+        }
+        let path = std::env::temp_dir().join(format!("esp32-hil-symbols-{}.elf", std::process::id()));
+        std::fs::write(&path, elf.write().expect("an ELF")).expect("written");
+        let symbols = Symbols::load(&path);
+        std::fs::remove_file(&path).expect("removed");
+        let symbols = symbols.expect("its symbols");
+        assert_eq!(symbols.data(3), None, "NAME covers it, and is not in memory");
+        assert_eq!(symbols.data(9).as_deref(), Some("STATE+0x1"));
     }
 }
