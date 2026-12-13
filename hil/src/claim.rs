@@ -69,6 +69,9 @@ pub fn follow(port: &str) -> Result<(), String> {
     }
     let file = File::open(&node).map_err(|e| format!("{}: {e}", node.display()))?;
     take(&file).map_err(|e| refusal(port, &node, &e))?;
+    if let Some(Claim::Held { node: before, .. }) = claim.as_ref() {
+        eprintln!("esp32-hil: holding {}, the device's new node (was {})", node.display(), before.display());
+    }
     *claim = Some(Claim::Held { node, file });
     Ok(())
 }
