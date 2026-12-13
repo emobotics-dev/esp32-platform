@@ -28,9 +28,9 @@ embassy-time = "0.5.2"
 embedded-io-async = "0.7"
 esp32-platform = { path = "..", features = ["identity", "monitor", "console", "panic-handler", "flash", "psram", "app-core", "watchdog", "aes"] }
 # The esp-hal family at the emobotics fork revision: one source for all chips.
-esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265", features = ["unstable"] }
-esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265", features = ["embassy", "esp-alloc"] }
+esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a", features = ["unstable"] }
+esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a", features = ["embassy", "esp-alloc"] }
 log = "0.4.35"
 # The second core's stack.
 static_cell = "2.1.1"
@@ -43,13 +43,13 @@ esp32-platform-build = { path = "../build" }
 # esp32-platform takes the esp-hal family from crates.io, as an application's
 # BSP does: here, as there, the patch makes them the fork's.
 [patch.crates-io]
-esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-radio = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
-esp-sync = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "01bb7d56ce7624de10654780cdff90b082840265" }
+esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-radio = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-sync = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
 
 [profile.release]
 opt-level = "s"
