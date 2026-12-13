@@ -32,6 +32,8 @@ echo "== boot"
 t=$(ls "$out"/ensure/*transcript.log | tail -1)
 want=("psram: ok" "app core: up on AppCpu" "[wdt] armed")
 [ "$chip" = esp32 ] || want+=("flash: fetch mode qio")
+# The S3 image is the CoreS3's: its PMIC input limit runs.
+[ "$chip" = esp32s3 ] && want+=("PMIC: VBUS input limit")
 for line in "${want[@]}"; do
   grep -aqF "$line" "$t" && echo "boot: $line" || { echo "boot: no \"$line\" in $t"; echo STOPPED; exit 1; }
 done

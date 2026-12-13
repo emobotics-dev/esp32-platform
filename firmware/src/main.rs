@@ -197,7 +197,7 @@ async fn main(spawner: Spawner) -> ! {
     // At the PMIC's power-on 3.3 V, an idle CoreS3 has cut itself off. After the console,
     // so the DCDC1 readback reaches the capture.
     #[cfg(feature = "esp32s3")]
-    m5stack_core::board::cores3::configure_power_path(p.I2C0, p.GPIO12, p.GPIO11);
+    m5stack_core::board::cores3::configure_power_path(p.I2C0, p.GPIO12, p.GPIO11).start(spawner);
     identity::log();
     log::info!("{BANNER}");
     log::info!("reset: {:?}", esp_hal::system::reset_reason());
