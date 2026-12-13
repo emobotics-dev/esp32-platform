@@ -171,6 +171,7 @@ mod tests {
     /// The harness's own binary stands in for an image. It is position
     /// independent, so its load bias comes off the runtime address first.
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: the binary's own mapping and its ELF")]
     fn an_address_in_a_function_names_it() {
         static TABLE: [u64; 4] = [1, 2, 3, 4];
         let exe = std::fs::canonicalize(std::env::current_exe().expect("this test's binary")).expect("its path");
@@ -195,6 +196,7 @@ mod tests {
     /// An image's metadata sits at address 0 next to nothing the code can
     /// touch, as `bootloader.NAME` does in esp-bootloader-esp-idf's images.
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: addr2line maps the ELF")]
     fn only_a_loaded_symbol_names_an_address() {
         use object::{
             Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,

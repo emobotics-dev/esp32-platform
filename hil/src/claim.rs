@@ -188,6 +188,7 @@ mod tests {
     /// The node a description holds is told from another by device number, so a
     /// device back under a new number is claimed afresh.
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: Miri's fstat has no device number")]
     fn a_device_is_told_by_its_number() {
         let held = File::open("/dev/null").expect("null");
         assert!(same_device(&held, Path::new("/dev/null")));
