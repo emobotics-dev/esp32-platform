@@ -388,7 +388,8 @@ mod tests {
         assert_eq!(c.trap, trap);
         assert_eq!(c.message(), "Exception occurred on AppCpu 'LoadProhibited'\nContext { ");
         assert!(
-            c.to_string().starts_with("[trap: pc 0x4200582c vaddr 0x00000010] esp-hal/src/exception_handler/mod.rs:10:5: "),
+            c.to_string()
+                .starts_with("[trap: pc 0x4200582c vaddr 0x00000010] esp-hal/src/exception_handler/mod.rs:10:5: "),
             "{c}"
         );
     }
