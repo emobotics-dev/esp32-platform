@@ -64,6 +64,14 @@ of the write there, and of each call that prepares an ESP32-S3 for the flash
 loader (`<log>.prepare-<read|write>-<address>.log`), the first to touch the
 running core. It runs to hundreds of MB, so only for a write under study.
 
+A CPU exception panics inside esp-hal's exception handler, so the banner's
+location names that handler. The firmware prints the PC that trapped after it
+(`trap: pc 0x… vaddr 0x…`), and a run that names its image (`--write`,
+`--ensure-image`, `--expect-image`) names that code from the ELF:
+`trapped at 0x42015c8b: StackPaint::paint_below (esp32-platform/src/stack.rs:93),
+inlined into StackPaint::paint_own (…)`. Only a boot that showed the image's
+identity is named from it.
+
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
 
