@@ -46,6 +46,7 @@ use esp32_hil::{
     lock::{self, BoardLock},
     runlog,
     serial::{self, DrainedSource},
+    symbols,
 };
 
 /// How many hex characters of the content hash are compared.
@@ -387,12 +388,33 @@ fn main() -> ExitCode {
     // wrong: it returned its usage text as an Err, so `--help` printed to
     // stderr and exited non-zero.
     let cli = Cli::parse();
-    match run(&cli) {
+    let mut transcript = None;
+    let ran = run(&cli, &mut transcript);
+    if let Some(transcript) = &transcript {
+        name_traps(&cli, transcript);
+    }
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("esp32-hil: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Name the code behind each trap this run's image printed, from its ELF.
+/// A run that names no image cannot tell whose trap it saw, and says nothing.
+fn name_traps(cli: &Cli, transcript: &std::path::Path) {
+    let Some(elf) = cli.write.as_ref().or(cli.ensure_image.as_ref()).or(cli.expect_image.as_ref()) else { return };
+    let Ok(text) = fs::read(transcript).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return };
+    let named = flash::identity_of_elf(elf, HASH_PREFIX_LEN)
+        .map(|image| symbols::traps(&text, &image.sha256_prefix))
+        .and_then(|traps| {
+            if traps.is_empty() { Ok(Vec::new()) } else { Ok(symbols::explain(&symbols::Symbols::load(elf)?, &traps)) }
+        });
+    match named {
+        Ok(lines) => lines.iter().for_each(|l| eprintln!("esp32-hil: {l}")),
+        Err(e) => eprintln!("esp32-hil: note — the traps were not named: {e}"),
     }
 }
 
@@ -413,7 +435,7 @@ fn attach(board: &Board, await_present: Option<u64>) -> Result<DrainedSource, St
 }
 
 #[allow(clippy::too_many_lines, reason = "one linear procedure; splitting it would hide the order that matters")]
-fn run(cli: &Cli) -> Result<(), String> {
+fn run(cli: &Cli, transcript: &mut Option<PathBuf>) -> Result<(), String> {
     let mut target = cli.resolve()?;
     fs::create_dir_all(&cli.out).map_err(|e| format!("cannot create {}: {e}", cli.out.display()))?;
 
@@ -454,6 +476,7 @@ fn run(cli: &Cli) -> Result<(), String> {
         target.flash.tool_log = Some(files.probe_rs.clone());
     }
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
+    *transcript = Some(cap.clone());
     runlog::link_latest(&cli.out, &target.board.id, &cap)
         .map_err(|e| format!("cannot link {}: {e}", runlog::latest(&cli.out, &target.board.id).display()))?;
     match runlog::prune(&cli.out, &target.board.id, &files.stamp) {

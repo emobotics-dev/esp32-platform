@@ -56,6 +56,7 @@
 //! - [`lock`] — an exclusive claim on a named resource, and its release.
 //! - [`claim`] — the same claim on the board's USB device, which every
 //!   container on the machine sees.
+//! - [`symbols`] — the code a trap names, from the image's ELF.
 //! - [`runlog`] — one set of files per run, the latest linked, the oldest dropped.
 //! - [`serial`] — getting bytes off a tty.
 //! - [`listen`] — bytes accumulated for a run, and the decision to stop
@@ -87,5 +88,6 @@ pub mod openocd;
 pub mod report;
 pub mod runlog;
 pub mod serial;
+pub mod symbols;
 mod usb;
 pub mod wait;

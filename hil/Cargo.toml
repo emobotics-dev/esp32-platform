@@ -36,6 +36,8 @@ libc = "0.2.191"
 nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }
 # A USB device coming back after a reset, as an event: the raw fd, no async stream.
 inotify = { version = "0.11.5", default-features = false }
+# A trap's PC into a function and its line, from the image's DWARF.
+addr2line = "0.27.1"
 
 [dev-dependencies]
 # `poll`, to read back what a test's pseudo-terminal echoes without blocking.
