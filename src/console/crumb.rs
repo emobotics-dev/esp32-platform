@@ -158,7 +158,7 @@ impl fmt::Display for Crumb {
 /// `trap: pc 0x… vaddr 0x…`, the PC in hex so a host can resolve it against the ELF.
 impl fmt::Display for Trap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "trap: pc {:#010x} vaddr ", self.pc)?;
+        write!(f, "{}{:#010x} vaddr ", crate::crash::markers::TRAP, self.pc)?;
         match self.vaddr {
             Some(vaddr) => write!(f, "{vaddr:#010x}"),
             None => f.write_str("?"),

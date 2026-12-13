@@ -8,6 +8,10 @@ pub const CRASH: &str = "[CRASH]";
 /// Begins the line a panic handler prints before the board resets.
 pub const PANIC: &str = "[PANIC]";
 
+/// Begins the line after a [`PANIC`] that was a CPU exception: the PC that
+/// trapped, in hex, for a host to resolve against the image.
+pub const TRAP: &str = "trap: pc ";
+
 /// Any of these in a line is a crash: ours, both boards' panic print, and what
 /// images before [`CRASH`] logged on the boot after one, and ESP-IDF's.
 pub const MARKERS: [&str; 5] = [CRASH, PANIC, "[bc] previous panic", "[prev-panic]", "Guru Meditation"];
