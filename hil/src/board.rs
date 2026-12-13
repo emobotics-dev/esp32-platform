@@ -113,6 +113,9 @@ pub enum Lands {
 /// whole chip, as esp-hal's `software_reset` does.
 pub(crate) const RTC_CNTL_OPTIONS0: u32 = 0x6000_8000;
 const SW_SYS_RST: u32 = 1 << 31;
+/// `OPTIONS0`'s `SW_STALL_APPCPU_C0` and `SW_STALL_PROCPU_C0`: half of the
+/// stall key, which a panicking image can leave set across a system reset.
+pub(crate) const SW_STALL_C0: u32 = 0b1111;
 
 fn probe_rs_target(command: &str, chip: &str, probe: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = vec![command.into(), "--chip".into(), chip.into(), "--non-interactive".into()];
@@ -143,9 +146,10 @@ pub fn probe_rs_reset_plan(chip: &str, probe: Option<&str>, lands: Lands) -> Res
     Ok(vec![probe_rs_target("reset", chip, probe)])
 }
 
-/// `RTC_CNTL_OPTIONS0` as it reads, with the chip's reset requested.
+/// `RTC_CNTL_OPTIONS0` as it reads, with the chip's reset requested and
+/// neither core left stalled after it.
 const fn with_system_reset(options0: u32) -> u32 {
-    options0 | SW_SYS_RST
+    (options0 & !SW_STALL_C0) | SW_SYS_RST
 }
 
 /// Reset `chip` over probe-rs, landing where `lands` says.
@@ -1602,11 +1606,14 @@ mod tests {
         assert_eq!(plan[0][plan[0].len() - 1], "1");
     }
 
-    /// The chip's reset request keeps every other bit of the register.
+    /// The chip's reset request keeps every other bit of the register but the
+    /// stall half.
     #[test]
     fn a_system_reset_sets_only_its_bit() {
         assert_eq!(with_system_reset(0x1c49_2000), 0x9c49_2000);
         assert_eq!(with_system_reset(0x8000_0000), 0x8000_0000);
+        // Read off 24:58 after a boot-time panic: PRO CPU's stall half set.
+        assert_eq!(with_system_reset(0x1c00_8008), 0x9c00_8000);
     }
 
     /// Another chip's latch is not known: its reset writes nothing, and it
