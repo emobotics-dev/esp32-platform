@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
-//! takes seven console bytes, all through the platform's console. The harness's
+//! takes seven console bytes (eight on the ESP32-S3), all through the platform's console. The harness's
 //! on-target tests run against it. The ESP32-S3 image is a CoreS3's, power path included.
 //!
 //! At boot it raises the flash to QIO (ESP32-S3, ESP32-S31), splits PSRAM and
@@ -16,6 +16,7 @@
 //! | `R` | a software reset |
 //! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
 //! | `w` | the executor wedged: the RTC watchdog's reset |
+//! | `u` | ESP32-S3: USB detached for a second, so the host re-enumerates it |
 #![no_std]
 #![no_main]
 #![feature(impl_trait_in_assoc_type)]
@@ -135,6 +136,23 @@ async fn watchdog(rtc: Rtc<'static>) -> ! {
     esp32_platform::watchdog::feed_loop(rtc, WDT_TIMEOUT, WDT_FEED).await
 }
 
+/// D+ left unpulled for a second: the host sees the device leave and come
+/// back under a new number, which a harness holding it must follow.
+#[cfg(feature = "esp32s3")]
+async fn usb_reconnect() {
+    let attached = |on: bool| {
+        esp_hal::peripherals::USB_DEVICE::regs()
+            .conf0()
+            .modify(|_, w| w.pad_pull_override().bit(!on).dp_pullup().bit(on).dp_pulldown().bit(!on))
+    };
+    log::info!("usb: detached for 1 s");
+    Timer::after(Duration::from_millis(100)).await;
+    attached(false);
+    Timer::after(Duration::from_secs(1)).await;
+    attached(true);
+    log::info!("usb: attached");
+}
+
 /// The monitor's application half: the thread stacks the esp-rtos fork reports.
 struct Health;
 
@@ -213,6 +231,8 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'f')) => flood(),
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
             Either::First(Some(b'e')) => aes_check(&mut aes),
+            #[cfg(feature = "esp32s3")]
+            Either::First(Some(b'u')) => usb_reconnect().await,
             Either::First(Some(b'w')) => loop {
                 core::hint::spin_loop();
             },

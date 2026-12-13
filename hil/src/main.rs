@@ -38,12 +38,15 @@ use std::{
 use clap::{ArgGroup, Args, Parser};
 use esp32_hil::{
     board::{self, Board, Capture},
+    claim,
     config::{Config, Purpose, admit},
     flash::{self, Ensured, FlashConfig},
     identity,
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
+    runlog,
     serial::{self, DrainedSource},
+    symbols,
 };
 
 /// How many hex characters of the content hash are compared.
@@ -114,6 +117,11 @@ struct AddressArgs {
     /// board addressed by `--port` with `--id` and `--chip` is written by espflash
     #[arg(long)]
     recover: bool,
+
+    /// Park the board in its ROM loader, where none of its image runs: a board
+    /// that crashes on every boot is written from there by the next run
+    #[arg(long, conflicts_with_all = ["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture"])]
+    park: bool,
 }
 
 impl AddressArgs {
@@ -247,7 +255,7 @@ impl FlashArgs {
         ArgGroup::new("action")
             .required(true)
             .multiple(true)
-            .args(["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture"])
+            .args(["read_identity", "expect_image", "ensure_image", "write", "await_boot", "capture", "park"])
     )
 )]
 struct Cli {
@@ -301,17 +309,18 @@ struct Cli {
     #[arg(long, value_name = "SECS")]
     await_present: Option<u64>,
 
-    /// Directory for transcripts
+    /// Directory for each run's transcript and logs; `<board>-transcript.log`
+    /// links to the latest
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
 
-    /// Keep probe-rs's own trace of a write next to the transcript: hundreds
-    /// of MB per write, so only for a write that is being diagnosed.
+    /// Keep probe-rs's own trace of a write, and of each reset or park, next to
+    /// the transcript: hundreds of MB per write, so only for a run being diagnosed.
     #[arg(long)]
     probe_rs_log: bool,
 
-    /// Directory for board lockfiles — must be visible to every session that
-    /// can reach the bench [env: `ESP32_HIL_LOCK_DIR`]
+    /// Directory for board lockfiles, which name a holder to a refused run:
+    /// shared by every session that can reach the bench [env: `ESP32_HIL_LOCK_DIR`]
     ///
     /// Deliberately not `--out`: a transcript belongs to a checkout, a lock
     /// belongs to the machine, and pointing both at `work/hil` meant two
@@ -384,12 +393,33 @@ fn main() -> ExitCode {
     // wrong: it returned its usage text as an Err, so `--help` printed to
     // stderr and exited non-zero.
     let cli = Cli::parse();
-    match run(&cli) {
+    let mut transcript = None;
+    let ran = run(&cli, &mut transcript);
+    if let Some(transcript) = &transcript {
+        name_traps(&cli, transcript);
+    }
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("esp32-hil: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Name the code behind each trap this run's image printed, from its ELF.
+/// A run that names no image cannot tell whose trap it saw, and says nothing.
+fn name_traps(cli: &Cli, transcript: &std::path::Path) {
+    let Some(elf) = cli.write.as_ref().or(cli.ensure_image.as_ref()).or(cli.expect_image.as_ref()) else { return };
+    let Ok(text) = fs::read(transcript).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return };
+    let named = flash::identity_of_elf(elf, HASH_PREFIX_LEN)
+        .map(|image| symbols::traps(&text, &image.sha256_prefix))
+        .and_then(|traps| {
+            if traps.is_empty() { Ok(Vec::new()) } else { Ok(symbols::explain(&symbols::Symbols::load(elf)?, &traps)) }
+        });
+    match named {
+        Ok(lines) => lines.iter().for_each(|l| eprintln!("esp32-hil: {l}")),
+        Err(e) => eprintln!("esp32-hil: note — the traps were not named: {e}"),
     }
 }
 
@@ -410,23 +440,27 @@ fn attach(board: &Board, await_present: Option<u64>) -> Result<DrainedSource, St
 }
 
 #[allow(clippy::too_many_lines, reason = "one linear procedure; splitting it would hide the order that matters")]
-fn run(cli: &Cli) -> Result<(), String> {
+fn run(cli: &Cli, transcript: &mut Option<PathBuf>) -> Result<(), String> {
     let mut target = cli.resolve()?;
     fs::create_dir_all(&cli.out).map_err(|e| format!("cannot create {}: {e}", cli.out.display()))?;
 
     // Claim the board BEFORE opening anything. A refusal names the live holder
     // and exits; it never reclaims.
     let lock_dir = lock::resolve_dir(cli.lock_dir.clone());
-    // Loud on stderr rather than folded into the quiet path: a lock nobody else
-    // can see looks exactly like a working one, so the one thing that must not
-    // happen is this passing unnoticed.
+    // On stderr rather than the quiet path: a refusal from another container then
+    // cannot name the holder, and whoever reads this should know why.
     if let Some(caveat) = &lock_dir.caveat {
-        eprintln!("esp32-hil: WARNING — {caveat}");
+        eprintln!("esp32-hil: note — {caveat}");
     }
     let lock = BoardLock::acquire(&lock_dir.path, &target.board.id).map_err(|e| e.to_string())?;
+    // Before the port is opened: the lockfile excludes this container, the device every one.
+    claim::claim(&target.board.port)?;
 
     let quiet = cli.read_identity;
     note(quiet, &format!("esp32-hil: holding {}", lock.path().display()));
+    if let Some(node) = claim::held() {
+        note(quiet, &format!("esp32-hil: holding {}", node.display()));
+    }
     note(quiet, &format!("esp32-hil: board {} -> {}", target.board.id, target.board.port));
 
     // ATTACH FIRST, RESET SECOND — the order is load-bearing.
@@ -440,12 +474,22 @@ fn run(cli: &Cli) -> Result<(), String> {
     // ONE listener for the whole run, streamed from the first byte rather than
     // written at the end: a run that dies is exactly the run whose transcript
     // matters.
-    let cap = cli.out.join(format!("{}-transcript.log", target.board.id.replace(':', "-")));
-    target.flash.stderr_log = Some(cli.out.join(format!("{}-writer-stderr.log", target.board.id.replace(':', "-"))));
+    let files = runlog::RunFiles::new(&cli.out, &target.board.id, std::time::SystemTime::now());
+    let cap = files.transcript.clone();
+    target.flash.stderr_log = Some(files.writer_stderr.clone());
     if cli.probe_rs_log {
-        target.flash.tool_log = Some(cli.out.join(format!("{}-probe-rs.log", target.board.id.replace(':', "-"))));
+        target.flash.tool_log = Some(files.probe_rs.clone());
+        board::log_probe_rs_resets(files.probe_rs.clone());
     }
     let sink = fs::File::create(&cap).map_err(|e| format!("cannot create {}: {e}", cap.display()))?;
+    *transcript = Some(cap.clone());
+    runlog::link_latest(&cli.out, &target.board.id, &cap)
+        .map_err(|e| format!("cannot link {}: {e}", runlog::latest(&cli.out, &target.board.id).display()))?;
+    match runlog::prune(&cli.out, &target.board.id, &files.stamp) {
+        Ok(0) => {}
+        Ok(n) => note(quiet, &format!("esp32-hil: removed {n} files of older runs of {}", target.board.id)),
+        Err(e) => eprintln!("esp32-hil: note — older runs of {} were not pruned: {e}", target.board.id),
+    }
     let port = attach(&target.board, cli.await_present)?;
     let mut l = Listener::new(port).streaming_to(Box::new(sink));
     note(quiet, &format!("esp32-hil: streaming transcript -> {}", cap.display()));
@@ -453,11 +497,26 @@ fn run(cli: &Cli) -> Result<(), String> {
     // Every action here needs to see the boot, so the reset is unconditional:
     // the identity and any banner are printed once, early, and a reader that
     // attached at some other moment cannot see them and would have to guess.
-    note(quiet, "esp32-hil: resetting to catch bring-up from the start");
+    // Before the reset below: a board in a crash loop is what parking is for,
+    // and a reset that halts its core is what such a board can refuse.
+    if cli.address.park {
+        let line = board::park(&target.board, &mut l, board::Lands::RomLoader, target.banner.as_deref())?;
+        println!("esp32-hil: parked — {line}");
+        return Ok(());
+    }
+    let wants_identity = cli.read_identity || cli.expect_image.is_some() || cli.ensure_image.is_some();
+    // A write resets after it, attached, and that boot is the one shown. A reset
+    // before it would only start the old image, which a parked board must not run.
+    let write_only = cli.write.is_some() && !wants_identity;
+    if write_only {
+        note(quiet, "esp32-hil: writing without a reset first; the write's own reset shows the boot");
+    } else {
+        note(quiet, "esp32-hil: resetting to catch bring-up from the start");
+    }
     // A chatty board cannot have its boots told apart, so `--until` could match
     // a line the PREVIOUS boot printed and call a run that never got there a
     // pass. Said out loud rather than left for the reader to deduce.
-    if board::reset_attached(&target.board, &mut l)? == board::Isolation::Chatty {
+    if !write_only && board::reset_attached(&target.board, &mut l)? == board::Isolation::Chatty {
         eprintln!(
             "esp32-hil: WARNING — board {} never went quiet before the reset, so output from \
              the previous boot may still be matchable. A --until/--await-boot match may be stale.",
@@ -465,7 +524,6 @@ fn run(cli: &Cli) -> Result<(), String> {
         );
     }
 
-    let wants_identity = cli.read_identity || cli.expect_image.is_some() || cli.ensure_image.is_some();
     if wants_identity {
         // A console hole is a property of the CAPTURE, not of the image. The
         // ESP32-S3's USB-Serial-JTAG ring overruns whenever no reader is attached
@@ -703,6 +761,15 @@ mod cli {
         assert!(parse(&["--board", "b", "--serial", "abc", "--read-identity"]).is_err());
         assert!(parse(&["--mac", "AA:BB", "--serial", "abc", "--read-identity"]).is_err());
         assert!(parse(&["--serial", "abc", "--port", "/dev/x", "--id", "i", "--read-identity"]).is_err());
+    }
+
+    /// Parking is an action of its own: what would follow it runs the image it
+    /// exists to keep from running.
+    #[test]
+    fn parking_is_an_action_alone() {
+        assert!(parse(&["--board", "b", "--park"]).is_ok());
+        assert!(parse(&["--board", "b", "--park", "--write", "x.elf"]).is_err());
+        assert!(parse(&["--board", "b", "--park", "--capture", "3"]).is_err());
     }
 
     /// A lock keyed to a tty index would let two runs claim one board under two

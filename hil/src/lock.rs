@@ -61,6 +61,14 @@
 //! does not matter here: either way the lock must not live on a descriptor the
 //! run gives away.
 //!
+//! # Across containers
+//!
+//! Containers on this bench share no directory, so a lockfile excludes only the
+//! runs of its own container. [`crate::claim`] adds the exclusion they do share:
+//! an `flock` on the board's USB device node in the host's `/dev`, held on a
+//! descriptor of its own, which no write releases and no reopen replaces. The
+//! lockfile stays for what that claim cannot carry: the holder's note.
+//!
 //! # Where the lockfile lives
 //!
 //! It protects a **board** and therefore has to be visible to everything that
@@ -141,10 +149,11 @@ pub fn resolve_dir(explicit: Option<PathBuf>) -> LockDir {
     let path = fallback.join(LOCK_SUBDIR);
     LockDir {
         caveat: Some(format!(
-            "the board lock is in {}, which is not known to be shared by every session that can \
-             reach this bench — inside a container it is usually private to it. If runs happen \
-             from more than one container or machine, point --lock-dir (or \
-             $ESP32_HIL_LOCK_DIR) at a directory all of them see.",
+            "the board's lockfile is in {}, which is not known to be shared by every session \
+             that can reach this bench. Runs in other containers are still excluded, by the \
+             claim on the board's USB device; one refused there learns the device is claimed, \
+             not by whom. Point --lock-dir (or $ESP32_HIL_LOCK_DIR) at a directory all of them \
+             see for that.",
             path.display()
         )),
         path,

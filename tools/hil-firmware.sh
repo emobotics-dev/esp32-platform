@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The firmware's board pass: builds both images for <chip>, writes and replaces
 # them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
-# report, AES, a flood, a panic and a wedge, then the on-target tests.
+# report, AES, a flood, a panic, a wedge and (ESP32-S3) a USB re-enumeration,
+# then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
 # <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
 set -u
 cd "$(dirname "$0")/.."
-[ $# -eq 3 ] || { sed -n 2,5p "$0"; exit 2; }
+[ $# -eq 3 ] || { sed -n 2,7p "$0"; exit 2; }
 board=$1 id=$2 chip=$3
 case $chip in
   esp32) target=xtensa-esp32-none-elf ;;
@@ -58,6 +59,13 @@ $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send w --capt
 rc=$?; t=$(ls "$out"/wedge/*transcript.log | tail -1)
 grep -aE "reset: " "$t" | tail -1 | cut -c1-200
 [ $rc -eq 0 ] && grep -aqE "reset: Some\(Sys(RtcWdt|Rwdt)\)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "wedge: rc=$rc, expected the RTC watchdog's reset and no panic"; echo STOPPED; exit 1; }
+# ESP32-S3: USB detached, so the device re-enumerates and the claim must follow it.
+if [ "$chip" = esp32s3 ]; then
+  echo "== re-enumeration"
+  $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send u --capture 15 --until "usb: attached" --out "$out/reenum" >"$out/reenum.log" 2>&1
+  rc=$?; grep -E "new node|claimed" "$out/reenum.log" | cut -c1-200
+  [ $rc -eq 0 ] && grep -q "the device's new node" "$out/reenum.log" || { echo "reenum: rc=$rc, expected the claim to follow the new node"; echo STOPPED; exit 1; }
+fi
 step env ESP32_HIL_BOARD="$id" ESP32_HIL_IMAGE="$main" ESP32_HIL_PROBE=m ESP32_HIL_PROBE_REPLY="stack: main" \
   cargo test -q --release -p esp32-hil --lib -- --ignored --test-threads=1
 echo PASSED

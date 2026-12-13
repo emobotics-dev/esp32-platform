@@ -298,11 +298,14 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
 /// Registers a 240 MHz ESP32-S3 application leaves through probe-rs's reset, under which
 /// the flash loader fails (`init` garbage, timeouts, `uninit` code 3) until a power cycle.
 /// IDF's `esp_restart_noos` restores both before a reset; (address, mask, value), clock first.
-const S3_LOADER_PRECONDITIONS: [(u32, u32, u32); 2] = [
+const S3_LOADER_PRECONDITIONS: [(u32, u32, u32); 3] = [
     // SYSTEM_SYSCLK_CONF.SOC_CLK_SEL: the CPU on XTAL, off the PLL.
     (0x600C_0060, 0b11 << 10, 0),
     // RTC_CNTL_DATE.SLAVE_PD: IDF's DEFAULT_LDO_SLAVE, the XTAL setting.
     (0x6000_81FC, 0x3F << 13, 0x7 << 13),
+    // RTC_CNTL_OPTIONS0's stall half, which a panicking image can leave set:
+    // with it, probe-rs's reset program never runs on a stalled PRO CPU.
+    (crate::board::RTC_CNTL_OPTIONS0, crate::board::SW_STALL_C0, 0),
 ];
 
 fn settled(old: u32, mask: u32, value: u32) -> u32 {
@@ -610,12 +613,14 @@ mod tests {
 
     #[test]
     fn a_240_mhz_leftover_is_settled_to_the_xtal_state() {
-        let [(_, clk_mask, clk), (_, pd_mask, pd)] = super::S3_LOADER_PRECONDITIONS;
+        let [(_, clk_mask, clk), (_, pd_mask, pd), (_, stall_mask, stall)] = super::S3_LOADER_PRECONDITIONS;
         // Read off a CoreS3 stuck after a 240 MHz image: PLL selected, SLAVE_PD 0.
         assert_eq!(super::settled(0x0000_0400, clk_mask, clk), 0);
         assert_eq!(super::settled(0x0210_1271, pd_mask, pd), 0x0210_f271);
         // A board already there is left as it is.
         assert_eq!(super::settled(0x0210_f271, pd_mask, pd), 0x0210_f271);
+        // PRO CPU's stall half, as a boot-time panic left it on 24:58: cleared.
+        assert_eq!(super::settled(0x1c00_8008, stall_mask, stall), 0x1c00_8000);
     }
 
     use super::*;

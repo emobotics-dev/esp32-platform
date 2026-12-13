@@ -408,6 +408,8 @@ pub fn open_when_back(path: &str, baud: u32, budget: Duration) -> Result<Drained
         // settling window before concluding anything.
         let settle = Instant::now() + SETTLE_BUDGET.min(deadline.saturating_duration_since(Instant::now()));
         loop {
+            // The device may be back under a new node: claimed before it is opened.
+            crate::claim::follow(path)?;
             match DrainedSource::open(path, baud) {
                 Ok(src) => return Ok(src),
                 // Absent is not settling: the node's arrival is an event.

@@ -55,11 +55,22 @@ firmware' --send m --capture 3 --until 'stack: main'` prints the firmware's repo
 A capture follows a board that resets itself: when an ESP32-S3's USB port
 leaves the bus with its chip, `--capture` reopens it as it comes back.
 
-A failed write leaves the writer's whole stderr next to the transcript, in
-`<board id>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
+Each run writes its own files under `--out`, named
+`<board id>-<UTC start>-<kind>.log`, and `<board id>-transcript.log` links to
+the latest transcript. A board's oldest runs are removed once its runs pass
+256 MiB or 500 runs. A failed write leaves the writer's whole stderr next to the
+transcript, in `<board id>-<UTC start>-writer-stderr.log`. `--probe-rs-log` also keeps probe-rs's own trace
 of the write there, and of each call that prepares an ESP32-S3 for the flash
 loader (`<log>.prepare-<read|write>-<address>.log`), the first to touch the
 running core. It runs to hundreds of MB, so only for a write under study.
+
+A CPU exception panics inside esp-hal's exception handler, so the banner's
+location names that handler. The firmware prints the PC that trapped after it
+(`trap: pc 0x… vaddr 0x…`), and a run that names its image (`--write`,
+`--ensure-image`, `--expect-image`) names that code from the ELF:
+`trapped at 0x42015c8b: StackPaint::paint_below (esp32-platform/src/stack.rs:93),
+inlined into StackPaint::paint_own (…)`. Only a boot that showed the image's
+identity is named from it.
 
 A BSP or an application that drives a board carries no copy and no pin of it.
 Whoever runs the board installs it, and it is `esp32-hil` on their `PATH`:
@@ -73,13 +84,19 @@ A board that is not on USB yet fails the run at once, naming it.
 
 ### The board lock
 
-A run holds `<lock dir>/<board id>.lock` for its whole duration. The lock dir is
-`--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under a
-directory every container of this host sees. The harnesses the BSPs carried
-before lock in other directories with the same file names, so while one is
-still in use, set its lock-dir variable and `ESP32_HIL_LOCK_DIR` to one path.
-An old harness without such a variable locked in its `--out` directory and
-excludes no other checkout.
+A run claims its board twice, for its whole duration, and is refused if either
+claim is held:
+
+- an `flock` on the board's USB device node (`/dev/bus/usb/BBB/DDD`), which
+  every container of this host sees in the host's `/dev`. It excludes runs in
+  other containers. The claim follows the device when the chip's reset takes it
+  off the bus and it returns under a new number.
+- an `flock` on `<lock dir>/<board id>.lock`, which records the holder's
+  checkout and command for a refused run to quote. The lock dir is
+  `--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under the
+  first of `/worktrees`, `~/worktrees`, `/run/lock`. A run says so when that is
+  not known to be shared; a run refused only by the device claim then learns
+  that the board is claimed, not by whom.
 
 ## Firmware identity
 

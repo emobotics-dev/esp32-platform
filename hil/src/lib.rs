@@ -54,6 +54,10 @@
 //! - [`wait`] — an unobservable condition as a bounded wait that says why it
 //!   gave up. Knowing what the condition is fails this.
 //! - [`lock`] — an exclusive claim on a named resource, and its release.
+//! - [`claim`] — the same claim on the board's USB device, which every
+//!   container on the machine sees.
+//! - [`symbols`] — the code a trap names, from the image's ELF.
+//! - [`runlog`] — one set of files per run, the latest linked, the oldest dropped.
 //! - [`serial`] — getting bytes off a tty.
 //! - [`listen`] — bytes accumulated for a run, and the decision to stop
 //!   waiting.
@@ -72,6 +76,7 @@
 //! what counts as too slow, stay with the domain that knows.
 
 pub mod board;
+pub mod claim;
 pub mod config;
 pub mod flash;
 pub mod gate;
@@ -81,6 +86,8 @@ pub mod lock;
 pub mod markers;
 pub mod openocd;
 pub mod report;
+pub mod runlog;
 pub mod serial;
+pub mod symbols;
 mod usb;
 pub mod wait;
