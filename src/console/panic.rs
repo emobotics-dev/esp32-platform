@@ -108,7 +108,16 @@ fn record(info: &core::panic::PanicInfo<'_>) {
         crumb::encode(words, file, line, column, info.message(), digest.0, trap);
         store_crumb(words);
     });
-    let _ = write!(IntoRing, "\r\n{PANIC} {info}\r\n");
+    let _ = write!(
+        IntoRing,
+        "\r\n{PANIC} panicked at {}:{line}:{column}:\n{}\r\n",
+        crumb::crate_path(file),
+        info.message()
+    );
+    // An exception's location is esp-hal's handler; its PC names the code that trapped.
+    if let Some(trap) = trap {
+        let _ = write!(IntoRing, "{trap}\r\n");
+    }
 }
 
 /// Write out what the port has not taken by register, then wait for the reset.

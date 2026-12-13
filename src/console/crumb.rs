@@ -144,19 +144,25 @@ impl Crumb {
     }
 }
 
-/// The trap right after the place, before the message: a reader that keeps
-/// only a line's head still gets what decodes it.
+/// The trap first: an exception's place is esp-hal's handler, and a reader
+/// that keeps only a line's head still gets the PC that names the code.
 impl fmt::Display for Crumb {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}: ", self.file(), self.line, self.column)?;
-        if let Some(Trap { pc, vaddr }) = self.trap {
-            write!(f, "[pc {pc:#010x} vaddr ")?;
-            match vaddr {
-                Some(vaddr) => write!(f, "{vaddr:#010x}] ")?,
-                None => f.write_str("?] ")?,
-            }
+        if let Some(trap) = self.trap {
+            write!(f, "[{trap}] ")?;
         }
-        write!(f, "{} (reason {:#010x})", self.message(), self.reason)
+        write!(f, "{}:{}:{}: {} (reason {:#010x})", self.file(), self.line, self.column, self.message(), self.reason)
+    }
+}
+
+/// `trap: pc 0x… vaddr 0x…`, the PC in hex so a host can resolve it against the ELF.
+impl fmt::Display for Trap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "trap: pc {:#010x} vaddr ", self.pc)?;
+        match self.vaddr {
+            Some(vaddr) => write!(f, "{vaddr:#010x}"),
+            None => f.write_str("?"),
+        }
     }
 }
 
@@ -174,7 +180,7 @@ pub fn encode(
     trap: Option<Trap>,
 ) {
     clear(words);
-    let file = tail(file, FILE_BYTES);
+    let file = tail(crate_path(file), FILE_BYTES);
     words[1] = reason;
     words[2] = line;
     words[3] = column;
@@ -255,6 +261,14 @@ fn head(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// A source path from its crate's directory on: a dependency's checkout or
+/// registry prefix (`/opt/cargo/git/checkouts/<hash>/<rev>/`) names nothing.
+#[must_use]
+pub fn crate_path(file: &str) -> &str {
+    let dir = file.rfind("/src/").and_then(|src| file.get(..src)).and_then(|head| head.rfind('/'));
+    dir.and_then(|d| file.get(d.saturating_add(1)..)).unwrap_or(file)
+}
+
 /// The longest suffix of `s` within `max` bytes that starts on a char boundary.
 fn tail(s: &str, max: usize) -> &str {
     let mut start = s.len().saturating_sub(max);
@@ -318,6 +332,20 @@ mod tests {
         );
     }
 
+    /// A dependency's file is named from its crate on, whatever cache holds it.
+    #[test]
+    fn a_path_is_named_from_its_crate() {
+        let git = "/opt/cargo/git/checkouts/esp-hal-50e180d5380a9101/01bb7d5/esp-hal/src/exception_handler/mod.rs";
+        assert_eq!(crate_path(git), "esp-hal/src/exception_handler/mod.rs");
+        let registry = "/opt/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/embassy-sync-0.7.2/src/mutex.rs";
+        assert_eq!(crate_path(registry), "embassy-sync-0.7.2/src/mutex.rs");
+        assert_eq!(crate_path("src/main.rs"), "src/main.rs");
+        assert_eq!(crate_path("/abs/src/lib.rs"), "abs/src/lib.rs");
+        assert_eq!(crate_path("build.rs"), "build.rs");
+        let c = decode(&encoded(git, 41, 9, "m", 0)).expect("a record");
+        assert_eq!(c.file(), "esp-hal/src/exception_handler/mod.rs");
+    }
+
     /// A long path keeps its end, which names the module; a long message its start.
     #[test]
     fn what_does_not_fit_is_cut_where_it_says_least() {
@@ -360,7 +388,7 @@ mod tests {
         assert_eq!(c.trap, trap);
         assert_eq!(c.message(), "Exception occurred on AppCpu 'LoadProhibited'\nContext { ");
         assert!(
-            c.to_string().starts_with("esp-hal/src/exception_handler/mod.rs:10:5: [pc 0x4200582c vaddr 0x00000010] "),
+            c.to_string().starts_with("[trap: pc 0x4200582c vaddr 0x00000010] esp-hal/src/exception_handler/mod.rs:10:5: "),
             "{c}"
         );
     }
@@ -433,7 +461,7 @@ mod tests {
         encode(&mut w, "f.rs", 1, 1, "x", 0, trap);
         let c = decode(&w).expect("a record");
         assert_eq!(c.trap, trap);
-        assert!(c.to_string().starts_with("f.rs:1:1: [pc 0x4200582c vaddr ?] "), "{c}");
+        assert!(c.to_string().starts_with("[trap: pc 0x4200582c vaddr ?] f.rs:1:1: "), "{c}");
     }
 
     /// A record an older image left, in the layout before traps, is refused.
