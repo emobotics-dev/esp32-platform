@@ -1350,15 +1350,17 @@ dependencies = [
 [[package]]
 name = "m5stack-core"
 version = "0.7.0"
-source = "git+https://github.com/emobotics-dev/m5stack-core.git?rev=9fabd6ee2240bb8bbd8194b3d999a15044ffc5d1#9fabd6ee2240bb8bbd8194b3d999a15044ffc5d1"
+source = "git+https://github.com/emobotics-dev/m5stack-core.git?rev=2edfe3abb171aad5b82d135eb4ead704dd95fc72#2edfe3abb171aad5b82d135eb4ead704dd95fc72"
 dependencies = [
  "critical-section",
+ "embassy-executor",
  "embassy-futures",
  "embassy-sync 0.8.0",
  "embassy-time",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
+ "esp-alloc",
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-radio",

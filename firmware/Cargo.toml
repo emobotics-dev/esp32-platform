@@ -34,8 +34,8 @@ esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692
 log = "0.4.35"
 # The second core's stack.
 static_cell = "2.1.1"
-# m5stack-core's master: the CoreS3's power path, which the S3 image sets up.
-m5stack-core = { git = "https://github.com/emobotics-dev/m5stack-core.git", rev = "9fabd6ee2240bb8bbd8194b3d999a15044ffc5d1", default-features = false, optional = true }
+# m5stack-core: the CoreS3's power path and its VBUS input limit, which the S3 image starts.
+m5stack-core = { git = "https://github.com/emobotics-dev/m5stack-core.git", rev = "2edfe3abb171aad5b82d135eb4ead704dd95fc72", default-features = false, optional = true }
 
 [build-dependencies]
 esp32-platform-build = { path = "../build" }
@@ -50,6 +50,10 @@ esp-radio = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e369
 esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
 esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
 esp-sync = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+
+# m5stack-core pins esp32-platform by URL: this crate is that one.
+[patch."https://github.com/emobotics-dev/esp32-platform.git"]
+esp32-platform = { path = ".." }
 
 [profile.release]
 opt-level = "s"
