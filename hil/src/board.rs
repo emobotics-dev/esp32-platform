@@ -109,32 +109,94 @@ pub enum Lands {
     RomLoader,
 }
 
-/// The probe-rs invocations for a reset that lands where `lands` says: on an
-/// ESP32-S3 the force-download latch is written first, then the core is reset.
+/// The ESP32-S3's `RTC_CNTL_OPTIONS0`, whose bit 31 (`SW_SYS_RST`) resets the
+/// whole chip, as esp-hal's `software_reset` does.
+pub(crate) const RTC_CNTL_OPTIONS0: u32 = 0x6000_8000;
+const SW_SYS_RST: u32 = 1 << 31;
+
+fn probe_rs_target(command: &str, chip: &str, probe: Option<&str>) -> Vec<String> {
+    let mut a: Vec<String> = vec![command.into(), "--chip".into(), chip.into(), "--non-interactive".into()];
+    // Without it, a rig with two probes gets a picker or a guess, and the
+    // wrong board is reset.
+    if let Some(p) = probe {
+        a.extend(["--probe".into(), p.into()]);
+    }
+    a
+}
+
+/// The probe-rs invocations before a reset that lands where `lands` says: on
+/// an ESP32-S3 the force-download latch is written, and the chip then resets
+/// itself ([`system_reset_s3`]); any other chip gets probe-rs's `reset`.
 ///
 /// # Errors
 /// Parking on a chip whose latch this crate does not know.
 pub fn probe_rs_reset_plan(chip: &str, probe: Option<&str>, lands: Lands) -> Result<Vec<Vec<String>>, String> {
-    let target = |command: &str| {
-        let mut a: Vec<String> = vec![command.into(), "--chip".into(), chip.into(), "--non-interactive".into()];
-        // Without it, a rig with two probes gets a picker or a guess, and the
-        // wrong board is reset.
-        if let Some(p) = probe {
-            a.extend(["--probe".into(), p.into()]);
-        }
-        a
-    };
-    let mut plan = Vec::new();
     if chip == "esp32s3" {
         let latch = if lands == Lands::RomLoader { "1" } else { "0" };
-        let mut write = target("write");
+        let mut write = probe_rs_target("write", chip, probe);
         write.extend(["b32".into(), format!("{RTC_CNTL_OPTION1:#x}"), latch.into()]);
-        plan.push(write);
-    } else if lands == Lands::RomLoader {
+        return Ok(vec![write]);
+    }
+    if lands == Lands::RomLoader {
         return Err(format!("parking over probe-rs is written for the esp32s3, not the {chip}"));
     }
-    plan.push(target("reset"));
-    Ok(plan)
+    Ok(vec![probe_rs_target("reset", chip, probe)])
+}
+
+/// `RTC_CNTL_OPTIONS0` as it reads, with the chip's reset requested.
+const fn with_system_reset(options0: u32) -> u32 {
+    options0 | SW_SYS_RST
+}
+
+/// Reset `chip` over probe-rs, landing where `lands` says.
+fn reset_over_probe_rs(id: &str, chip: &str, probe: Option<&str>, lands: Lands) -> Result<(), String> {
+    run_probe_rs(id, probe, &probe_rs_reset_plan(chip, probe, lands)?)?;
+    if chip == "esp32s3" {
+        system_reset_s3(id, probe)?;
+    }
+    Ok(())
+}
+
+/// probe-rs's `reset` halts both cores again after the reset, and the ROM holds
+/// an ESP32-S3's app core in reset until an image starts it: a parked chip never
+/// does, a crash-looping one only for moments. So the chip resets itself.
+fn system_reset_s3(id: &str, probe: Option<&str>) -> Result<(), String> {
+    check_probe_rs()?;
+    let run = |args: &[String]| {
+        std::process::Command::new("probe-rs")
+            .args(args)
+            .output()
+            .map_err(|e| format!("cannot run probe-rs: {e} — is it installed?"))
+    };
+    let mut read = probe_rs_target("read", "esp32s3", probe);
+    read.extend(reset_log_args("read"));
+    read.extend(["--format".into(), "simple-hex".into(), "b32".into(), format!("{RTC_CNTL_OPTIONS0:#x}"), "1".into()]);
+    let out = run(&read)?;
+    let word = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let Some(options0) = out.status.success().then(|| u32::from_str_radix(&word, 16).ok()).flatten() else {
+        let failed = format!(
+            "probe-rs read of RTC_CNTL_OPTIONS0 failed on board {id}: {word:?} {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        // It opened the probe all the same: its failure is the one reported.
+        return Err(match after_probe_rs(probe) {
+            Ok(()) => failed,
+            Err(e) => format!("{failed}\n{e}"),
+        });
+    };
+    let mut write = probe_rs_target("write", "esp32s3", probe);
+    write.extend(reset_log_args("write"));
+    write.extend(["b32".into(), format!("{RTC_CNTL_OPTIONS0:#x}"), format!("{:#x}", with_system_reset(options0))]);
+    let out = run(&write)?;
+    // The chip resets under this write, so probe-rs may lose it: where the
+    // board lands, which every caller reads next, is what decides.
+    if !out.status.success() {
+        eprintln!(
+            "esp32-hil: note — probe-rs lost board {id} as it reset: {}",
+            String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default().trim()
+        );
+    }
+    after_probe_rs(probe)
 }
 
 /// Put right the control endpoint a probe-rs run leaves wedged on an Espressif
@@ -207,9 +269,7 @@ pub fn park(
 ) -> Result<String, String> {
     let _ = barrier(l);
     match &board.reset {
-        Reset::ProbeRs { chip, probe } => {
-            run_probe_rs(&board.id, probe.as_deref(), &probe_rs_reset_plan(chip, probe.as_deref(), lands)?)?;
-        }
+        Reset::ProbeRs { chip, probe } => reset_over_probe_rs(&board.id, chip, probe.as_deref(), lands)?,
         Reset::SerialLines => {
             let held = l
                 .source_mut()
@@ -568,8 +628,7 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
             return reset_lines_sequence(&lines, &board.id);
         }
         Reset::ProbeRs { chip, probe } => {
-            let plan = probe_rs_reset_plan(chip, probe.as_deref(), Lands::Firmware)?;
-            return run_probe_rs(&board.id, probe.as_deref(), &plan);
+            return reset_over_probe_rs(&board.id, chip, probe.as_deref(), Lands::Firmware);
         }
         Reset::OpenOcd { serial } => return crate::openocd::reset(serial),
         Reset::Espflash => (
@@ -1526,21 +1585,28 @@ mod tests {
     #[test]
     fn every_probe_rs_reset_of_an_s3_clears_the_latch_first() {
         let plan = probe_rs_reset_plan("esp32s3", Some("303a:1001:AA"), Lands::Firmware).expect("plan");
-        assert_eq!(plan.len(), 2, "{plan:?}");
+        assert_eq!(plan.len(), 1, "{plan:?}");
         assert_eq!(plan[0][0], "write");
         assert_eq!(plan[0][plan[0].len() - 3..], ["b32", "0x6000812c", "0"]);
-        assert_eq!(plan[1][0], "reset");
         for call in &plan {
             assert!(call.windows(2).any(|w| w == ["--probe", "303a:1001:AA"]), "names the probe: {call:?}");
         }
     }
 
-    /// Parking sets the latch, so the reset after it lands in the ROM.
+    /// Parking sets the latch, so the reset after it lands in the ROM. No
+    /// probe-rs `reset`: it would wait for an app core the ROM never starts.
     #[test]
     fn parking_an_s3_sets_the_latch() {
         let plan = probe_rs_reset_plan("esp32s3", None, Lands::RomLoader).expect("plan");
+        assert_eq!(plan.len(), 1, "{plan:?}");
         assert_eq!(plan[0][plan[0].len() - 1], "1");
-        assert_eq!(plan[1][0], "reset");
+    }
+
+    /// The chip's reset request keeps every other bit of the register.
+    #[test]
+    fn a_system_reset_sets_only_its_bit() {
+        assert_eq!(with_system_reset(0x1c49_2000), 0x9c49_2000);
+        assert_eq!(with_system_reset(0x8000_0000), 0x8000_0000);
     }
 
     /// Another chip's latch is not known: its reset writes nothing, and it
