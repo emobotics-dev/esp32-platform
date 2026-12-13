@@ -73,13 +73,19 @@ A board that is not on USB yet fails the run at once, naming it.
 
 ### The board lock
 
-A run holds `<lock dir>/<board id>.lock` for its whole duration. The lock dir is
-`--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under a
-directory every container of this host sees. The harnesses the BSPs carried
-before lock in other directories with the same file names, so while one is
-still in use, set its lock-dir variable and `ESP32_HIL_LOCK_DIR` to one path.
-An old harness without such a variable locked in its `--out` directory and
-excludes no other checkout.
+A run claims its board twice, for its whole duration, and is refused if either
+claim is held:
+
+- an `flock` on the board's USB device node (`/dev/bus/usb/BBB/DDD`), which
+  every container of this host sees in the host's `/dev`. It excludes runs in
+  other containers. The claim follows the device when the chip's reset takes it
+  off the bus and it returns under a new number.
+- an `flock` on `<lock dir>/<board id>.lock`, which records the holder's
+  checkout and command for a refused run to quote. The lock dir is
+  `--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else `esp32-hil-locks` under the
+  first of `/worktrees`, `~/worktrees`, `/run/lock`. A run says so when that is
+  not known to be shared; a run refused only by the device claim then learns
+  that the board is claimed, not by whom.
 
 ## Firmware identity
 

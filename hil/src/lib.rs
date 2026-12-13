@@ -54,6 +54,8 @@
 //! - [`wait`] — an unobservable condition as a bounded wait that says why it
 //!   gave up. Knowing what the condition is fails this.
 //! - [`lock`] — an exclusive claim on a named resource, and its release.
+//! - [`claim`] — the same claim on the board's USB device, which every
+//!   container on the machine sees.
 //! - [`serial`] — getting bytes off a tty.
 //! - [`listen`] — bytes accumulated for a run, and the decision to stop
 //!   waiting.
@@ -72,6 +74,7 @@
 //! what counts as too slow, stay with the domain that knows.
 
 pub mod board;
+pub mod claim;
 pub mod config;
 pub mod flash;
 pub mod gate;

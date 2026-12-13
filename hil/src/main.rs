@@ -38,6 +38,7 @@ use std::{
 use clap::{ArgGroup, Args, Parser};
 use esp32_hil::{
     board::{self, Board, Capture},
+    claim,
     config::{Config, Purpose, admit},
     flash::{self, Ensured, FlashConfig},
     identity,
@@ -310,8 +311,8 @@ struct Cli {
     #[arg(long)]
     probe_rs_log: bool,
 
-    /// Directory for board lockfiles — must be visible to every session that
-    /// can reach the bench [env: `ESP32_HIL_LOCK_DIR`]
+    /// Directory for board lockfiles, which name a holder to a refused run:
+    /// shared by every session that can reach the bench [env: `ESP32_HIL_LOCK_DIR`]
     ///
     /// Deliberately not `--out`: a transcript belongs to a checkout, a lock
     /// belongs to the machine, and pointing both at `work/hil` meant two
@@ -417,16 +418,20 @@ fn run(cli: &Cli) -> Result<(), String> {
     // Claim the board BEFORE opening anything. A refusal names the live holder
     // and exits; it never reclaims.
     let lock_dir = lock::resolve_dir(cli.lock_dir.clone());
-    // Loud on stderr rather than folded into the quiet path: a lock nobody else
-    // can see looks exactly like a working one, so the one thing that must not
-    // happen is this passing unnoticed.
+    // On stderr rather than the quiet path: a refusal from another container then
+    // cannot name the holder, and whoever reads this should know why.
     if let Some(caveat) = &lock_dir.caveat {
-        eprintln!("esp32-hil: WARNING — {caveat}");
+        eprintln!("esp32-hil: note — {caveat}");
     }
     let lock = BoardLock::acquire(&lock_dir.path, &target.board.id).map_err(|e| e.to_string())?;
+    // Before the port is opened: the lockfile excludes this container, the device every one.
+    claim::claim(&target.board.port)?;
 
     let quiet = cli.read_identity;
     note(quiet, &format!("esp32-hil: holding {}", lock.path().display()));
+    if let Some(node) = claim::held() {
+        note(quiet, &format!("esp32-hil: holding {}", node.display()));
+    }
     note(quiet, &format!("esp32-hil: board {} -> {}", target.board.id, target.board.port));
 
     // ATTACH FIRST, RESET SECOND — the order is load-bearing.
