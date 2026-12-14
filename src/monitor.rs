@@ -11,6 +11,8 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use embassy_time::{Duration, Instant, Timer};
 
+use crate::deadline;
+
 /// Probe period. Short enough that one blocked flush shows up, long enough not
 /// to be a load in itself.
 pub const PROBE_MS: u64 = 10;
@@ -95,7 +97,11 @@ static CUR_THREAD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicU
 #[cfg(feature = "rtos-trace")]
 static CUR_SINCE: AtomicU32 = AtomicU32::new(0);
 
+/// Wakes of [`latency_probe`]: an async task on the application's executor.
 static LATENCY: Latency = Latency::new();
+/// Wakes of [`thread_latency_probe`]: a preemptive thread, at whatever
+/// priority the application gave it.
+static THREAD_LATENCY: Latency = Latency::new();
 
 /// Lateness accumulator. Plain relaxed atomics: the probe writes, the summary
 /// reads-and-resets, and a sample landing mid-read is counted in the next
@@ -129,6 +135,44 @@ impl Latency {
         if us > WARN_US {
             self.over_warn.fetch_add(1, Relaxed);
         }
+    }
+
+    /// Read and reset this window's wakes.
+    fn take(&self) -> Wakes {
+        let count = self.count.swap(0, Relaxed);
+        let sum = self.sum_us.swap(0, Relaxed);
+        Wakes {
+            wakeups: count,
+            expected: WAKEUPS_PER_SECOND,
+            mean_us: sum.checked_div(count).unwrap_or(0),
+            max_us: self.max_us.swap(0, Relaxed),
+            over_warn: self.over_warn.swap(0, Relaxed),
+            over_20ms: self.over_20ms.swap(0, Relaxed),
+        }
+    }
+}
+
+/// One window of a probe's wakes.
+#[derive(Debug, Clone, Copy)]
+pub struct Wakes {
+    /// Wakeups seen. With [`PROBE_MS`] a healthy second is `1000 / PROBE_MS`;
+    /// fewer means deadlines were missed, not merely late, and that is the
+    /// number to read first.
+    pub wakeups: u32,
+    pub expected: u32,
+    pub mean_us: u32,
+    pub max_us: u32,
+    /// Wakeups later than [`WARN_US`]. Delay **suffered**: nothing of ours ran.
+    pub over_warn: u32,
+    pub over_20ms: u32,
+}
+
+impl Wakes {
+    fn log(&self, who: &str) {
+        let (woke, want, mean, max) = (self.wakeups, self.expected, self.mean_us, self.max_us);
+        let (late, big) = (self.over_warn, self.over_20ms);
+        log::debug!("{who}: {woke}/{want} wakeups, mean {mean}us, max {max}us");
+        log::debug!("{who}: >{WARN_US}us {late}, >20ms {big}");
     }
 }
 
@@ -165,20 +209,14 @@ fn drain_violations() -> [(u32, u32, u32); KEEP] {
     })
 }
 
-/// One reading of both counters. Every field is consumed: reading
+/// One reading of every counter. Every field is consumed: reading
 /// starts a new window, so two readers would each see part of it.
 #[derive(Debug, Clone, Copy)]
 pub struct LatencyReport {
-    /// Wakeups seen. With [`PROBE_MS`] a healthy second is `1000 / PROBE_MS`;
-    /// fewer means deadlines were missed, not merely late, and that is the
-    /// number to read first.
-    pub wakeups: u32,
-    pub expected: u32,
-    pub mean_us: u32,
-    pub max_us: u32,
-    /// Wakeups later than [`WARN_US`]. Delay **suffered**: nothing of ours ran.
-    pub over_warn: u32,
-    pub over_20ms: u32,
+    /// The async task probe's wakes.
+    pub task: Wakes,
+    /// The thread probe's wakes; none if the application runs no such thread.
+    pub thread: Wakes,
     /// Polls longer than [`WARN_US`]. Delay **caused**: ours, and a defect.
     pub blocks: u32,
     /// Of `blocks`, how many did not fit in the kept set.
@@ -188,15 +226,9 @@ pub struct LatencyReport {
 /// Read and reset the lateness counters.
 #[must_use]
 pub fn latency_report() -> LatencyReport {
-    let count = LATENCY.count.swap(0, Relaxed);
-    let sum = LATENCY.sum_us.swap(0, Relaxed);
     LatencyReport {
-        wakeups: count,
-        expected: WAKEUPS_PER_SECOND,
-        mean_us: sum.checked_div(count).unwrap_or(0),
-        max_us: LATENCY.max_us.swap(0, Relaxed),
-        over_warn: LATENCY.over_warn.swap(0, Relaxed),
-        over_20ms: LATENCY.over_20ms.swap(0, Relaxed),
+        task: LATENCY.take(),
+        thread: THREAD_LATENCY.take(),
         blocks: BLOCKS.swap(0, Relaxed),
         unlogged: SUPPRESSED.swap(0, Relaxed),
     }
@@ -213,20 +245,33 @@ pub fn latency_report() -> LatencyReport {
 /// no business forcing the task macro, and with it the nightly feature it needs,
 /// on every application.
 pub async fn latency_probe() -> ! {
-    let period = Duration::from_millis(PROBE_MS);
+    let period = Duration::from_millis(PROBE_MS).as_micros();
     #[cfg(any(feature = "exec-trace", feature = "rtos-trace"))]
     ARMED.store(true, Relaxed);
-    let mut next = Instant::now().saturating_add(period);
+    let mut next = Instant::now().as_micros().saturating_add(period);
     loop {
-        Timer::at(next).await;
-        let now = Instant::now();
-        LATENCY.record(u32::try_from(now.saturating_duration_since(next).as_micros()).unwrap_or(u32::MAX));
-        next = next.saturating_add(period);
-        // Resync instead of chasing a backlog: otherwise one long stall reports
-        // as many small ones.
-        if next < now {
-            next = now.saturating_add(period);
-        }
+        Timer::at(Instant::from_micros(next)).await;
+        let now = Instant::now().as_micros();
+        LATENCY.record(deadline::lateness_us(next, now));
+        next = deadline::next(next, now, period);
+    }
+}
+
+/// The same probe for a preemptive thread, to measure what a thread at a given
+/// priority waits after its wake: the executor's polls cannot delay it, so what
+/// remains is interrupts, critical sections and higher-priority threads.
+///
+/// The application runs it on a thread it created, at the priority it wants
+/// measured, and passes its RTOS's blocking sleep and clock, both in µs: this
+/// crate names no RTOS driver. Never returns.
+pub fn thread_latency_probe(sleep_until_us: impl Fn(u64), now_us: impl Fn() -> u64) -> ! {
+    let period = Duration::from_millis(PROBE_MS).as_micros();
+    let mut next = now_us().saturating_add(period);
+    loop {
+        sleep_until_us(next);
+        let now = now_us();
+        THREAD_LATENCY.record(deadline::lateness_us(next, now));
+        next = deadline::next(next, now, period);
     }
 }
 
@@ -252,10 +297,10 @@ pub trait SystemMonitor {
     /// Provided so every application prints the same shape; override only to add.
     fn report(&self) {
         let l = latency_report();
-        let (woke, want, mean, max) = (l.wakeups, l.expected, l.mean_us, l.max_us);
-        let (late, big) = (l.over_warn, l.over_20ms);
-        log::debug!("late: {woke}/{want} wakeups, mean {mean}us, max {max}us");
-        log::debug!("late: >{WARN_US}us {late}, >20ms {big}");
+        l.task.log("late");
+        if l.thread.wakeups > 0 {
+            l.thread.log("late thread");
+        }
         // Formatting lives here and not on the measured path, and the line
         // count per second is bounded by KEEP rather than by a timer.
         let (blocks, hidden) = (l.blocks, l.unlogged);

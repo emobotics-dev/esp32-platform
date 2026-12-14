@@ -40,6 +40,7 @@ pub mod aes;
 pub mod app_core;
 pub mod console;
 pub mod crash;
+pub mod deadline;
 #[cfg(all(feature = "flash", any(feature = "esp32s3", feature = "esp32s31")))]
 pub mod flash;
 #[cfg(feature = "monitor")]
