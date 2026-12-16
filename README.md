@@ -26,6 +26,19 @@ are applications, and take it as a dev-dependency.
 | `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
 
+## The radio crate
+
+`radio/` is `esp32-platform-radio`, a crate of its own: it needs esp-radio, whose
+version only the esp-hal fork still carries, and an application without a radio
+need not resolve it. The application patches the fork in, as it does for esp-hal.
+
+| Module | What |
+|---|---|
+| `wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols |
+| `ble` | Feature `ble`: the controller, sized for the adverts and connections that run beside a scan, and a static random address from the chip's MAC |
+
+## `must_spawn!` and the linker check
+
 `must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
 linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`linker-check/`).
 
@@ -155,6 +168,10 @@ ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> 
   ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
   cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
 ```
+
+`tools/hil-radio.sh <board> <chip> <board> <chip>` is the radio crate's, on two
+boards: `firmware/`'s second image, `radio`, scans and advertises over BLE on
+each, and each joins the Wi-Fi network the other hosts.
 
 `tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
 one chip: it builds both images, writes and replaces them, checks the boot's
