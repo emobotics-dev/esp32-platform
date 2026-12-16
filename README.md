@@ -23,6 +23,7 @@ are applications, and take it as a dev-dependency.
 | `mem` | Feature `heap`: `init_heap_sized!` for the DRAM regions at the board's sizes, DMA-safe buffers, free bytes. `psram`: PSRAM mapped private or split onto the global heap, atomics kept out of it at compile time. Needs opt-level > 0 |
 | `app_core` | Feature `app-core`: an esp-rtos executor started on the second core |
 | `watchdog` | Feature `watchdog`: the RTC watchdog, fed by the executor whose wedging resets the chip |
+| `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
 
 `must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
@@ -130,10 +131,10 @@ with `esp32-hil --write`, but not verified.
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
 second, all through this crate's console. At boot it raises the flash to QIO,
 splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
-It takes seven console bytes: `v` for the identity again, `m` for the
+It takes these console bytes: `v` for the identity again, `m` for the
 monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
 reset itself, `e` for AES's known answer, `w` to wedge its executor until the
-watchdog resets it. A panic resets it, and the next
+watchdog resets it, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
 boot reports where it panicked; a flood leaves a loss mark the harness refuses
 a capture for. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and

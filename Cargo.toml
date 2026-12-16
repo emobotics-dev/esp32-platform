@@ -48,6 +48,17 @@ app-core = ["dep:esp-hal", "dep:esp-rtos", "esp-rtos/embassy", "dep:embassy-exec
 watchdog = ["dep:esp-hal", "dep:embassy-time"]
 # One-block AES-128 on the accelerator (`aes`).
 aes = ["dep:esp-hal"]
+# The ESP32-S31's pixel engine: fills and blends by the PPA and the 2D-DMA (`ppa`).
+ppa = [
+    "dep:critical-section",
+    "dep:esp-hal",
+    "dep:esp-radio-rtos-driver",
+    "dep:esp-rtos",
+    "dep:esp32s31",
+    "esp-rtos/esp-radio",
+]
+# The engine behind LVGL's PPA draw unit, as the ESP-IDF calls it makes (`ppa::lvgl`).
+ppa-lvgl = ["ppa"]
 esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
 esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
 esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-sync?/esp32s31"]
@@ -71,6 +82,10 @@ esp-rtos = { version = "0.4.0", optional = true, default-features = false }
 # `unstable`: the console's transports, register blocks, RTC watchdog and core parking.
 esp-hal = { version = "1.2", optional = true, features = ["unstable"] }
 esp-sync = { version = "0.3", optional = true }
+# `ppa`: the semaphore a waiting thread parks on.
+esp-radio-rtos-driver = { version = "0.4.2", optional = true }
+# `ppa`: registers esp-hal has no driver for. The PAC esp-hal pins; move it with esp-hal's.
+esp32s31 = { git = "https://github.com/esp-rs/esp-pacs.git", rev = "176f985", features = ["critical-section"], optional = true }
 embedded-io-async = { version = "0.7", optional = true }
 # The breadcrumb's words: esp-hal lets these persist in RTC memory.
 portable-atomic = { version = "1.15", optional = true, default-features = false }

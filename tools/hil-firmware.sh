@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The firmware's board pass: builds both images for <chip>, writes and replaces
 # them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
-# report, AES, the cores' wakes of each other, a flood, a software reset, a panic, the second core's
-# stack guard and stack pointer monitor, a wedge, and (ESP32-S3) a USB re-enumeration,
+# report, AES, the pixel engine (ESP32-S31), the cores' wakes of each other, a flood, a software reset, a panic,
+# the second core's stack guard and stack pointer monitor, a wedge, and (ESP32-S3) a USB re-enumeration,
 # then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
 # <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
@@ -39,6 +39,7 @@ for line in "${want[@]}"; do
   grep -aqF "$line" "$t" && echo "boot: $line" || { echo "boot: no \"$line\" in $t"; echo STOPPED; exit 1; }
 done
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send e --capture 3 --until "aes: ok" --out "$out/aes"
+[ "$chip" = esp32s31 ] && step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send c --capture 60 --until "ppa: lvgl ok" --out "$out/ppa"
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send x --capture 10 --until "wakes: 20000 round trips" --out "$out/wakes"
 step $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send m --capture 5 --until "stack: main" --out "$out/report"
 # The second core's paint: what its executor used, not the hand-off under it.

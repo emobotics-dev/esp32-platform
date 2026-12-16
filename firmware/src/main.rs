@@ -20,6 +20,7 @@
 //! | `x` | 20,000 wakes of the second core and back: no wait between the cores that never ends |
 //! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
 //! | `w` | the executor wedged: the RTC watchdog's reset |
+//! | `c` | ESP32-S31: the pixel engine's fills and blends read back, and its queue under load |
 //! | `u` | ESP32-S3: USB detached for a second, so the host re-enumerates it |
 #![no_std]
 #![no_main]
@@ -44,6 +45,8 @@ use esp32_platform::{
     stack::GUARD_RESERVE,
 };
 
+#[cfg(feature = "esp32s31")]
+mod compose;
 mod port;
 
 esp32_platform::app_desc!("platform-fw");
@@ -317,6 +320,9 @@ async fn main(spawner: Spawner) -> ! {
     esp32_platform::must_spawn!(spawner, latency_probe());
     drop(esp_rtos::thread::ThreadSpawner::new(RESIDENT_STACK).with_name("resident").spawn(resident));
 
+    #[cfg(feature = "esp32s31")]
+    let mut ppa = esp32_platform::ppa::Ppa::take();
+
     let mut ticks = 0u32;
     let mut next = Instant::now() + Duration::from_secs(1);
     loop {
@@ -331,6 +337,8 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'o')) => ABUSE.signal(Abuse::Overflow),
             Either::First(Some(b'x')) => cross_core_wakes().await,
             Either::First(Some(b'e')) => aes_check(&mut aes),
+            #[cfg(feature = "esp32s31")]
+            Either::First(Some(b'c')) => compose::check(&mut ppa).await,
             #[cfg(feature = "esp32s3")]
             Either::First(Some(b'u')) => usb_reconnect().await,
             Either::First(Some(b'w')) => loop {
