@@ -5,7 +5,8 @@
 //!
 //! At boot it raises the flash to QIO (ESP32-S3, ESP32-S31), splits PSRAM and
 //! checks it, starts an executor on the second core, and arms the RTC watchdog,
-//! each with a line the board pass looks for.
+//! each with a line the board pass looks for. It reports the crash record and
+//! the last reset, then acknowledges, so each crash shows in one boot only.
 //!
 //! | Byte | Answer |
 //! |---|---|
@@ -37,7 +38,7 @@ use esp_hal::{
 };
 use esp32_platform::{
     console::{self, markers::PREV_PANIC},
-    identity,
+    crash, identity,
     monitor::SystemMonitor,
     stack::GUARD_RESERVE,
 };
@@ -178,6 +179,15 @@ fn descend(floor: usize) {
     core::hint::black_box(&frame);
 }
 
+/// The crash record, in RTC RAM: a reset leaves it alone.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut CRASHES: crash::Memory = crash::EMPTY;
+
+#[embassy_executor::task]
+async fn keep_uptime() -> ! {
+    crash::keep_uptime().await
+}
+
 /// How long the RTC watchdog waits unfed, and how often it is fed.
 const WDT_TIMEOUT: Duration = Duration::from_secs(4);
 const WDT_FEED: Duration = Duration::from_secs(1);
@@ -252,6 +262,12 @@ async fn main(spawner: Spawner) -> ! {
     identity::log();
     log::info!("{BANNER}");
     log::info!("reset: {:?}", esp_hal::system::reset_reason());
+    let crashes = &raw mut CRASHES;
+    // SAFETY: `main` runs once per boot, and nothing else names the static.
+    crash::boot(unsafe { &mut *crashes }, esp_hal::system::reset_reason(), crumb.as_ref());
+    crash::log_restart();
+    crash::acknowledge();
+    esp32_platform::must_spawn!(spawner, keep_uptime());
     if psram_check(p.PSRAM) {
         log::info!("psram: ok");
     } else {

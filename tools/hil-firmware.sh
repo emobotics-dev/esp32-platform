@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The firmware's board pass: builds both images for <chip>, writes and replaces
 # them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
-# report, AES, a flood, a panic, the second core's stack guard and stack pointer monitor, a
+# report, AES, a flood, a software reset, a panic, the second core's stack guard and stack pointer monitor, a
 # wedge, and (ESP32-S3) a USB re-enumeration,
 # then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
@@ -50,12 +50,23 @@ echo "== flood"
 $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send f --capture 4 --out "$out/flood" >"$out/flood.log" 2>&1
 rc=$?; grep -E "CONSOLE-(SHED|DROP|UNREAD)" "$out/flood.log" | head -3 | cut -c1-200
 [ $rc -ne 0 ] && grep -q "CONSOLE-SHED" "$out/flood.log" || { echo "flood: rc=$rc, expected a refusal naming CONSOLE-SHED"; echo STOPPED; exit 1; }
+# The last reset and the uptime before it, out of RTC RAM: the harness's own reset is followed by ours.
+echo "== restart"
+last_reset() {  # $1=transcript $2=reason $3=least uptime, $4=most
+  local s
+  s=$(grep -aoE "last reset by $2: last alive [0-9]+ s" "$1" | tail -1 | grep -oE "[0-9]+ s$" | cut -d' ' -f1)
+  [ -n "$s" ] && [ "$s" -ge "$3" ] && [ "$s" -le "$4" ] && echo "restart: $2, last alive $s s" \
+    || { echo "restart: \"${s:-}\" s in $1, expected $3 to $4 after $2"; echo STOPPED; exit 1; }
+}
+step $H --board "$board" --expect-image "$main" --await-boot "tick 6" --send R --capture 10 --until "last reset by CoreSw" --out "$out/restart"
+last_reset "$(ls "$out"/restart/*transcript.log | tail -1)" CoreSw 4 7
 # A panic: the print, the watchdog's reset, and the breadcrumb at the next boot.
 echo "== panic"
 $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send p --capture 10 --until "[bc] previous panic" --out "$out/panic" >"$out/panic.log" 2>&1
 rc=$?; t=$(ls "$out"/panic/*transcript.log | tail -1)
 grep -aE "\[PANIC\]|\[bc\] previous panic" "$t" | cut -c1-200
 [ $rc -ne 0 ] && grep -aq "\[PANIC\]" "$t" && grep -aq "\[bc\] previous panic" "$t" || { echo "panic: rc=$rc, expected the panic and its breadcrumb"; echo STOPPED; exit 1; }
+grep -aqE "\[CRASH\] 1 since .*asked to on the console" "$t" || { echo "panic: not in the crash record"; echo STOPPED; exit 1; }
 # The second core's stack guard: its watchpoint takes a write to the word, and none just above it.
 echo "== guard"
 $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send g --capture 10 --until "[bc] previous panic" --out "$out/guard" >"$out/guard.log" 2>&1
@@ -70,12 +81,13 @@ if [ "$chip" != esp32 ]; then
   grep -aE "overflow: |Stack overflow" "$t" | cut -c1-200
   [ $rc -ne 0 ] && grep -aE "\[AppCpu\] Stack overflow: SP fell below" "$t" | grep -aqvF "at PC 0x00000000" && grep -aqF "[bc] previous panic" "$t" || { echo "overflow: rc=$rc, expected the monitor's panic on the second core, with its PC, and a reset"; echo STOPPED; exit 1; }
 fi
-# A wedged executor: the watchdog it stopped feeding resets the chip, and no panic did.
+# A wedged executor: the watchdog it stopped feeding resets the chip, no panic did, and the crash record says so.
 echo "== wedge"
-$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send w --capture 15 --until "reset: Some(Sys" --out "$out/wedge" >"$out/wedge.log" 2>&1
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send w --capture 15 --until "last reset by Sys" --out "$out/wedge" >"$out/wedge.log" 2>&1
 rc=$?; t=$(ls "$out"/wedge/*transcript.log | tail -1)
 grep -aE "reset: " "$t" | tail -1 | cut -c1-200
-[ $rc -eq 0 ] && grep -aqE "reset: Some\(Sys(RtcWdt|Rwdt)\)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "wedge: rc=$rc, expected the RTC watchdog's reset and no panic"; echo STOPPED; exit 1; }
+[ $rc -eq 0 ] && grep -aqE "\[CRASH\] 1 since .*reset by Sys(RtcWdt|Rwdt)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "wedge: rc=$rc, expected the RTC watchdog's reset in the crash record and no panic"; echo STOPPED; exit 1; }
+last_reset "$t" "Sys(RtcWdt|Rwdt)" 0 3
 # ESP32-S3: USB detached, so the device re-enumerates and the claim must follow it.
 if [ "$chip" = esp32s3 ]; then
   echo "== re-enumeration"
