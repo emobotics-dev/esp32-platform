@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `esp32-platform` on a chip: it names itself at boot, ticks once a second, and
-//! takes seven console bytes (eight on the ESP32-S3), all through the platform's console. The harness's
+//! takes the console bytes below, all through the platform's console. The harness's
 //! on-target tests run against it. The ESP32-S3 image is a CoreS3's, power path included.
 //!
 //! At boot it raises the flash to QIO (ESP32-S3, ESP32-S31), splits PSRAM and
@@ -14,6 +14,8 @@
 //! | `p` | a panic, reported behind the panic marker |
 //! | `f` | more lines than the console's ring holds, logged without yielding: a marked loss |
 //! | `R` | a software reset |
+//! | `g` | the second core's write to its own stack guard: the watchpoint's panic |
+//! | `o` | ESP32-S3, ESP32-S31: the second core's stack overflowed: the stack pointer monitor's panic |
 //! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
 //! | `w` | the executor wedged: the RTC watchdog's reset |
 //! | `u` | ESP32-S3: USB detached for a second, so the host re-enumerates it |
@@ -23,8 +25,10 @@
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
+    debugger::STACK_GUARD_END,
     interrupt::Priority,
     psram::PsramConfig,
     rtc_cntl::Rtc,
@@ -35,6 +39,7 @@ use esp32_platform::{
     console::{self, markers::PREV_PANIC},
     identity,
     monitor::SystemMonitor,
+    stack::GUARD_RESERVE,
 };
 
 mod port;
@@ -122,9 +127,55 @@ struct OffBlockStack {
 }
 const _: () = assert!(core::mem::offset_of!(OffBlockStack, stack) == 48);
 
+/// The paint starts above what the guard's watchpoint covers.
+const _: () = assert!(GUARD_RESERVE >= STACK_GUARD_END);
+
+/// What the second core is asked to do to its own stack.
+enum Abuse {
+    WriteGuard,
+    #[cfg(not(feature = "esp32"))]
+    Overflow,
+}
+static ABUSE: Signal<CriticalSectionRawMutex, Abuse> = Signal::new();
+
+/// On the second core: say so, then abuse its stack when asked to.
 #[embassy_executor::task]
-async fn app_core_hello() {
+async fn app_core_task(stack_bottom: usize) {
     log::info!("app core: up on {:?}", Cpu::current());
+    match ABUSE.wait().await {
+        Abuse::WriteGuard => write_guard(stack_bottom),
+        #[cfg(not(feature = "esp32"))]
+        Abuse::Overflow => {
+            descend(stack_bottom + esp_hal::stack_monitor::MARGIN / 2);
+            log::error!("overflow: the stack pointer left its bounds, and nothing trapped");
+        }
+    }
+}
+
+fn write_guard(stack_bottom: usize) {
+    let above = core::ptr::with_exposed_provenance_mut::<u32>(stack_bottom + STACK_GUARD_END);
+    // SAFETY: this core's own stack, far below its frames. The first write is
+    // just outside the watch, the second is meant to trap.
+    unsafe {
+        above.write_volatile(0);
+        log::info!("guard: the word above it is free");
+        above.sub(1).write_volatile(0);
+    }
+    log::error!("guard: its word was written, and nothing trapped");
+}
+
+/// Recurse until a frame lies below `floor`, and stay there past the 255 cycles
+/// after a call that the monitor may skip. A floor within its margin overruns no memory.
+#[cfg(not(feature = "esp32"))]
+#[inline(never)]
+fn descend(floor: usize) {
+    let frame = core::hint::black_box([0u8; 64]);
+    if (&raw const frame).addr() > floor {
+        descend(floor);
+    } else {
+        (0..1000).for_each(|i| _ = core::hint::black_box(i));
+    }
+    core::hint::black_box(&frame);
 }
 
 /// How long the RTC watchdog waits unfed, and how often it is fed.
@@ -206,12 +257,14 @@ async fn main(spawner: Spawner) -> ! {
     } else {
         log::error!("psram: check failed");
     }
+    let app_stack = &mut APP_STACK.init(OffBlockStack { _pad: [0; 48], stack: Stack::new() }).stack;
+    let app_stack_bottom = app_stack.bottom().expose_provenance();
     let _app_core = esp32_platform::app_core::run_app_core(
         p.CPU_CTRL,
         p.FROM_CPU_INTR2,
-        &mut APP_STACK.init(OffBlockStack { _pad: [0; 48], stack: Stack::new() }).stack,
+        app_stack,
         Priority::Priority1,
-        |spawner| esp32_platform::must_spawn!(spawner, app_core_hello()),
+        move |spawner| esp32_platform::must_spawn!(spawner, app_core_task(app_stack_bottom)),
     );
     esp32_platform::must_spawn!(spawner, watchdog(Rtc::new(p.RTC_TIMER)));
     let mut aes = esp32_platform::aes::Aes128::new(p.AES);
@@ -230,6 +283,9 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'p')) => panic!("asked to on the console"),
             Either::First(Some(b'f')) => flood(),
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
+            Either::First(Some(b'g')) => ABUSE.signal(Abuse::WriteGuard),
+            #[cfg(not(feature = "esp32"))]
+            Either::First(Some(b'o')) => ABUSE.signal(Abuse::Overflow),
             Either::First(Some(b'e')) => aes_check(&mut aes),
             #[cfg(feature = "esp32s3")]
             Either::First(Some(b'u')) => usb_reconnect().await,

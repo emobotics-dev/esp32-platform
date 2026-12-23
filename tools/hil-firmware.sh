@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The firmware's board pass: builds both images for <chip>, writes and replaces
 # them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
-# report, AES, a flood, a panic, a wedge and (ESP32-S3) a USB re-enumeration,
+# report, AES, a flood, a panic, the second core's stack guard and stack pointer monitor, a
+# wedge, and (ESP32-S3) a USB re-enumeration,
 # then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
 # <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
@@ -55,6 +56,20 @@ $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send p --capt
 rc=$?; t=$(ls "$out"/panic/*transcript.log | tail -1)
 grep -aE "\[PANIC\]|\[bc\] previous panic" "$t" | cut -c1-200
 [ $rc -ne 0 ] && grep -aq "\[PANIC\]" "$t" && grep -aq "\[bc\] previous panic" "$t" || { echo "panic: rc=$rc, expected the panic and its breadcrumb"; echo STOPPED; exit 1; }
+# The second core's stack guard: its watchpoint takes a write to the word, and none just above it.
+echo "== guard"
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send g --capture 10 --until "[bc] previous panic" --out "$out/guard" >"$out/guard.log" 2>&1
+rc=$?; t=$(ls "$out"/guard/*transcript.log | tail -1)
+grep -aE "guard: |guard value|\[PANIC\]" "$t" | cut -c1-200
+[ $rc -ne 0 ] && grep -aq "guard: the word above it is free" "$t" && grep -aqE "write to (the|a) stack guard value" "$t" || { echo "guard: rc=$rc, expected the write above to pass and the guard's to panic"; echo STOPPED; exit 1; }
+# An overflow of the second core's stack: the monitor on its stack pointer panics. The ESP32 has none.
+if [ "$chip" != esp32 ]; then
+  echo "== overflow"
+  $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send o --capture 10 --until "[bc] previous panic" --out "$out/overflow" >"$out/overflow.log" 2>&1
+  rc=$?; t=$(ls "$out"/overflow/*transcript.log | tail -1)
+  grep -aE "overflow: |Stack overflow" "$t" | cut -c1-200
+  [ $rc -ne 0 ] && grep -aE "\[AppCpu\] Stack overflow: SP fell below" "$t" | grep -aqvF "at PC 0x00000000" && grep -aqF "[bc] previous panic" "$t" || { echo "overflow: rc=$rc, expected the monitor's panic on the second core, with its PC, and a reset"; echo STOPPED; exit 1; }
+fi
 # A wedged executor: the watchdog it stopped feeding resets the chip, and no panic did.
 echo "== wedge"
 $H --board "$board" --expect-image "$main" --await-boot "tick 1" --send w --capture 15 --until "reset: Some(Sys" --out "$out/wedge" >"$out/wedge.log" 2>&1
