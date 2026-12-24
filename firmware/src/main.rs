@@ -17,6 +17,7 @@
 //! | `R` | a software reset |
 //! | `g` | the second core's write to its own stack guard: the watchpoint's panic |
 //! | `o` | ESP32-S3, ESP32-S31: the second core's stack overflowed: the stack pointer monitor's panic |
+//! | `x` | 20,000 wakes of the second core and back: no wait between the cores that never ends |
 //! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
 //! | `w` | the executor wedged: the RTC watchdog's reset |
 //! | `u` | ESP32-S3: USB detached for a second, so the host re-enumerates it |
@@ -153,6 +154,29 @@ async fn app_core_task(stack_bottom: usize) {
     }
 }
 
+/// One wake of the second core, and one back.
+static PING: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static PONG: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// On the second core: answer every wake.
+#[embassy_executor::task]
+async fn echo() {
+    loop {
+        PING.wait().await;
+        PONG.signal(());
+    }
+}
+
+async fn cross_core_wakes() {
+    const ROUNDS: u32 = 20_000;
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        PING.signal(());
+        PONG.wait().await;
+    }
+    log::info!("wakes: {ROUNDS} round trips in {} ms", start.elapsed().as_millis());
+}
+
 fn write_guard(stack_bottom: usize) {
     let above = core::ptr::with_exposed_provenance_mut::<u32>(stack_bottom + STACK_GUARD_END);
     // SAFETY: this core's own stack, far below its frames. The first write is
@@ -280,7 +304,10 @@ async fn main(spawner: Spawner) -> ! {
         p.FROM_CPU_INTR2,
         app_stack,
         Priority::Priority1,
-        move |spawner| esp32_platform::must_spawn!(spawner, app_core_task(app_stack_bottom)),
+        move |spawner| {
+            esp32_platform::must_spawn!(spawner, app_core_task(app_stack_bottom));
+            esp32_platform::must_spawn!(spawner, echo());
+        },
     );
     esp32_platform::must_spawn!(spawner, watchdog(Rtc::new(p.RTC_TIMER)));
     let mut aes = esp32_platform::aes::Aes128::new(p.AES);
@@ -302,6 +329,7 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'g')) => ABUSE.signal(Abuse::WriteGuard),
             #[cfg(not(feature = "esp32"))]
             Either::First(Some(b'o')) => ABUSE.signal(Abuse::Overflow),
+            Either::First(Some(b'x')) => cross_core_wakes().await,
             Either::First(Some(b'e')) => aes_check(&mut aes),
             #[cfg(feature = "esp32s3")]
             Either::First(Some(b'u')) => usb_reconnect().await,
