@@ -14,6 +14,7 @@
 //! | `m` | the health report: latency, heap, thread stacks, main stack |
 //! | `p` | a panic, reported behind the panic marker |
 //! | `f` | more lines than the console's ring holds, logged without yielding: a marked loss |
+//! | `n` | 2,000 numbered lines at the port's pace: every one arrives whole |
 //! | `R` | a software reset |
 //! | `g` | the second core's write to its own stack guard: the watchpoint's panic |
 //! | `o` | ESP32-S3, ESP32-S31: the second core's stack overflowed: the stack pointer monitor's panic |
@@ -62,6 +63,21 @@ fn flood() {
     for i in 0..FLOOD_LINES {
         log::info!("flood {i:03} padding padding padding padding padding");
     }
+}
+
+/// Lines `stream` logs, `STREAM_BURST` at a time: under the ring's 4 KiB, over
+/// a USB packet's 64 bytes, so full packets follow each other.
+const STREAM_LINES: u32 = 2000;
+const STREAM_BURST: u32 = 16;
+
+async fn stream() {
+    for i in 0..STREAM_LINES {
+        log::info!("stream {i:04} padding padding padding padding padding padding padding padding whole");
+        if i % STREAM_BURST == STREAM_BURST - 1 {
+            console::flushed().await;
+        }
+    }
+    log::info!("stream: done");
 }
 
 /// What the console logs: everything, the monitor's report being `debug`.
@@ -331,6 +347,7 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'm')) => Health.report(),
             Either::First(Some(b'p')) => panic!("asked to on the console"),
             Either::First(Some(b'f')) => flood(),
+            Either::First(Some(b'n')) => stream().await,
             Either::First(Some(b'R')) => esp_hal::system::software_reset(),
             Either::First(Some(b'g')) => ABUSE.signal(Abuse::WriteGuard),
             #[cfg(not(feature = "esp32"))]
