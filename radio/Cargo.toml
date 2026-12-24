@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "esp32-platform-radio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The ESP32's radio for applications (no_std): a Wi-Fi network with an IP stack on it, a BLE controller"
+# Built with the esp-hal fork, as applications do, and the firmware patches it in. A crate
+# of its own, because every consumer must then resolve esp-radio.
+workspace = "../firmware"
+
+[features]
+# The BLE controller, for a host such as trouble (`ble`).
+ble = ["esp-radio/ble"]
+# A Wi-Fi network hosted or joined, with an embassy-net stack on it (`wifi`).
+wifi = [
+    "dep:embassy-executor",
+    "dep:embassy-futures",
+    "dep:embassy-net",
+    "dep:embassy-time",
+    "embassy-executor/nightly",
+    "esp-radio/wifi",
+]
+esp32 = ["esp-hal/esp32", "esp-radio/esp32", "esp-rtos/esp32"]
+esp32s3 = ["esp-hal/esp32s3", "esp-radio/esp32s3", "esp-rtos/esp32s3"]
+esp32s31 = ["esp-hal/esp32s31", "esp-radio/esp32s31", "esp-rtos/esp32s31"]
+
+# On a chip only, so the host's tests need none of it.
+[target.'cfg(target_os = "none")'.dependencies]
+embassy-executor = { version = "0.10.0", optional = true, default-features = false }
+embassy-futures = { version = "0.1.2", optional = true }
+embassy-net = { version = "0.9.1", optional = true, default-features = false, features = ["medium-ethernet"] }
+embassy-time = { version = "0.5.2", optional = true }
+esp-hal = { version = "1.2", features = ["unstable"] }
+esp-radio = { version = "1.0.0-beta.2", features = ["log-04", "unstable"] }
+log = "0.4.35"
+# Link-only: the scheduler esp-radio's driver tasks run on.
+esp-rtos = { version = "0.4.0", default-features = false, features = ["esp-radio"] }
+
+[lints.rust]
+warnings = "deny"

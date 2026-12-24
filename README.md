@@ -23,7 +23,22 @@ are applications, and take it as a dev-dependency.
 | `mem` | Feature `heap`: `init_heap_sized!` for the DRAM regions at the board's sizes, DMA-safe buffers, free bytes. `psram`: PSRAM mapped private or split onto the global heap, atomics kept out of it at compile time. Needs opt-level > 0 |
 | `app_core` | Feature `app-core`: an esp-rtos executor started on the second core |
 | `watchdog` | Feature `watchdog`: the RTC watchdog, fed by the executor whose wedging resets the chip |
+| `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
+| `rmt` | Feature `rmt`: a 1-Wire bus and its DS18B20 thermometers, powered or parasitic; and an SK6812 LED strip. Each takes RMT channels the board assigns |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
+
+## The radio crate
+
+`radio/` is `esp32-platform-radio`, a crate of its own: it needs esp-radio, whose
+version only the esp-hal fork still carries, and an application without a radio
+need not resolve it. The application patches the fork in, as it does for esp-hal.
+
+| Module | What |
+|---|---|
+| `wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols |
+| `ble` | Feature `ble`: the controller, sized for the adverts and connections that run beside a scan, and a static random address from the chip's MAC |
+
+## `must_spawn!` and the linker check
 
 `must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
 linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`linker-check/`).
@@ -130,10 +145,10 @@ with `esp32-hil --write`, but not verified.
 ESP32-S31), naming no board. It prints its identity at boot and a tick every
 second, all through this crate's console. At boot it raises the flash to QIO,
 splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
-It takes seven console bytes: `v` for the identity again, `m` for the
+It takes these console bytes: `v` for the identity again, `m` for the
 monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
 reset itself, `e` for AES's known answer, `w` to wedge its executor until the
-watchdog resets it. A panic resets it, and the next
+watchdog resets it, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
 boot reports where it panicked; a flood leaves a loss mark the harness refuses
 a capture for. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and
@@ -154,6 +169,10 @@ ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> 
   ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
   cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
 ```
+
+`tools/hil-radio.sh <board> <chip> <board> <chip>` is the radio crate's, on two
+boards: `firmware/`'s second image, `radio`, scans and advertises over BLE on
+each, and each joins the Wi-Fi network the other hosts.
 
 `tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
 one chip: it builds both images, writes and replaces them, checks the boot's

@@ -279,6 +279,11 @@ mod usb {
                 self.in_flight.clear();
                 self.unread = false;
             }
+            // Empty is not free: handing over a full packet, which the hardware
+            // sends by itself, can queue an empty one the host has yet to take.
+            if regs.ep1_conf().read().serial_in_ep_data_free().bit_is_clear() {
+                return;
+            }
             let in_flight = &mut self.in_flight;
             let _ = with_ring(|r| {
                 let pending = r.port_pending();
