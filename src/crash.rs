@@ -10,6 +10,9 @@
 //! The record is in memory the board lends ([`Memory`]): RTC RAM, which a reset
 //! leaves alone and a loss of power clears. A crash the power cut follows is
 //! gone; storing it in flash is open.
+//!
+//! Beside it, for every reset and not only a crash: its reason, and how long
+//! the run it ended had been up (`keep_uptime`, [`log_restart`]).
 
 pub mod markers;
 
@@ -29,11 +32,13 @@ const HEAD: usize = 20;
 /// Where in the head its checksum begins.
 const SUM: usize = HEAD - 4;
 const MAGIC: [u8; 4] = *b"oXc1";
+/// The run's uptime and its complement, so noise is not taken for one.
+const UPTIME: usize = 8;
 
 /// Memory that survives a reset and not a loss of power.
-pub type Memory = [u8; HEAD + 2 * TEXT];
+pub type Memory = [u8; HEAD + 2 * TEXT + UPTIME];
 /// [`Memory`] as it is after power-on.
-pub const EMPTY: Memory = [0; HEAD + 2 * TEXT];
+pub const EMPTY: Memory = [0; HEAD + 2 * TEXT + UPTIME];
 
 /// The crashes since power-on, or since the last were acknowledged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,10 +89,49 @@ impl Restart {
     }
 }
 
+/// The reset this boot follows, and how long the run it ended was known to be up.
+struct LastReset {
+    reason: heapless::String<24>,
+    ran_s: Option<u32>,
+}
+
+impl LastReset {
+    fn new(reset: Option<impl fmt::Debug>, uptime: &[u8]) -> Self {
+        let mut reason = heapless::String::new();
+        // A name cut short is in no list, so it counts as a crash.
+        let _ = match reset {
+            Some(reset) => write!(reason, "{reset:?}"),
+            None => reason.push_str(markers::POWER_ON).map_err(|_| fmt::Error),
+        };
+        Self { reason, ran_s: read_uptime(uptime) }
+    }
+}
+
+impl Display for LastReset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "reset by {}", self.reason)?;
+        self.ran_s.map_or(Ok(()), |s| write!(f, ": last alive {s} s after its boot"))
+    }
+}
+
+fn read_uptime(kept: &[u8]) -> Option<u32> {
+    let (value, check) = kept.split_first_chunk()?;
+    let value = u32::from_le_bytes(*value);
+    (check == (!value).to_le_bytes()).then_some(value)
+}
+
+fn write_uptime(kept: &mut [u8], seconds: u32) {
+    let (value, check) = kept.split_at_mut(size_of::<u32>());
+    value.copy_from_slice(&seconds.to_le_bytes());
+    check.copy_from_slice(&(!seconds).to_le_bytes());
+}
+
 struct Record {
     head: &'static mut [u8],
     texts: &'static [u8],
+    uptime: &'static mut [u8],
     restart: Restart,
+    reset: LastReset,
 }
 
 static RECORD: Mutex<CriticalSectionRawMutex, RefCell<Option<Record>>> = Mutex::new(RefCell::new(None));
@@ -97,23 +141,20 @@ static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// this boot's crash: `panic` is what the BSP kept of one, `reset` esp-hal's
 /// reason. A reset nobody asked for counts without a panic too.
 pub fn boot(memory: &'static mut Memory, reset: Option<impl fmt::Debug>, panic: Option<impl Display>) {
-    let (head, texts) = memory.split_at_mut(HEAD);
-    let restart = record(head, texts, reset, panic);
-    let record = Record { head, texts, restart };
+    let (head, body) = memory.split_at_mut(HEAD);
+    let (texts, uptime) = body.split_at_mut(2 * TEXT);
+    let reset = LastReset::new(reset, uptime);
+    write_uptime(uptime, 0);
+    let restart = record(head, texts, &reset, panic);
+    let record = Record { head, texts, uptime, restart, reset };
     RECORD.lock(|r| r.replace(Some(record)));
     CHANGED.signal(());
     log();
 }
 
 /// Add this boot's crash to the record, if it was one.
-fn record(head: &mut [u8], texts: &mut [u8], reset: Option<impl fmt::Debug>, panic: Option<impl Display>) -> Restart {
-    let mut reason = heapless::String::<24>::new();
-    // A name cut short is in no list, so it counts as a crash.
-    let _ = match reset {
-        Some(reset) => write!(reason, "{reset:?}"),
-        None => reason.push_str(markers::POWER_ON).map_err(|_| fmt::Error),
-    };
-    let restart = Restart::of(&reason, panic.is_some());
+fn record(head: &mut [u8], texts: &mut [u8], reset: &LastReset, panic: Option<impl Display>) -> Restart {
+    let restart = Restart::of(&reset.reason, panic.is_some());
     if !restart.crashed() {
         return restart;
     }
@@ -122,7 +163,7 @@ fn record(head: &mut [u8], texts: &mut [u8], reset: Option<impl fmt::Debug>, pan
     kept.count = kept.count.saturating_add(1);
     kept.last = match panic {
         Some(panic) => fill(last, &panic),
-        None => fill(last, &format_args!("reset by {reason}")),
+        None => fill(last, reset),
     };
     if kept.count == 1 {
         kept.first = kept.last;
@@ -254,6 +295,32 @@ pub fn log() {
     }
 }
 
+/// Log why the board last restarted, expected or not: what its console answers to `v`.
+pub fn log_restart() {
+    // Copied out, so no line is written under the lock.
+    let mut line = heapless::String::<80>::new();
+    let _ = with_record(|r| write!(line, "{}", r.reset));
+    log::info!("last {line}");
+}
+
+/// Keep how long this run is up, so the boot after a reset can tell. A task of
+/// the board's main executor. It is up to 2 s short, and a hang shows as
+/// the uptime at its last turn.
+#[cfg(feature = "console")]
+pub async fn keep_uptime() -> ! {
+    use embassy_time::{Duration, Instant, Timer};
+    const EVERY: Duration = Duration::from_secs(2);
+    loop {
+        alive(u32::try_from(Instant::now().as_secs()).unwrap_or(u32::MAX));
+        Timer::after(EVERY).await;
+    }
+}
+
+/// The board is up for `seconds`: one turn of `keep_uptime`, for a loop of the application's own.
+pub fn alive(seconds: u32) {
+    with_record(|r| write_uptime(r.uptime, seconds));
+}
+
 /// Someone has seen the crashes: stop showing them. Those the backend
 /// has not taken stay recorded for it, until it has or the board crashes again.
 pub fn acknowledge() {
@@ -306,15 +373,19 @@ mod tests {
         }
 
         fn restart(&mut self, reset: Reason, panic: Option<&str>) -> Restart {
-            let (head, texts) = self.0.split_at_mut(HEAD);
-            record(head, texts, Some(reset), panic)
+            let (head, body) = self.0.split_at_mut(HEAD);
+            let (texts, uptime) = body.split_at_mut(2 * TEXT);
+            record(head, texts, &LastReset::new(Some(reset), uptime), panic)
         }
 
         fn with<T>(&mut self, act: impl FnOnce(&mut Record) -> T) -> T {
-            let (head, texts) = Box::leak(Box::new(self.0)).split_at_mut(HEAD);
-            let mut record = Record { head, texts, restart: Restart::PowerUp };
+            let (head, body) = Box::leak(Box::new(self.0)).split_at_mut(HEAD);
+            let (texts, uptime) = body.split_at_mut(2 * TEXT);
+            let reset = LastReset::new(Some(ChipPowerOn), uptime);
+            let mut record = Record { head, texts, uptime, restart: Restart::PowerUp, reset };
             let result = act(&mut record);
             self.0[..HEAD].copy_from_slice(record.head);
+            self.0[HEAD + 2 * TEXT..].copy_from_slice(record.uptime);
             result
         }
     }
@@ -396,6 +467,19 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_tells_how_long_the_run_before_was_up() {
+        let mut board = Board(EMPTY);
+        let last = |board: &Board, reset| LastReset::new(Some(reset), &board.0[HEAD + 2 * TEXT..]).to_string();
+        assert_eq!(last(&board, ChipPowerOn), "reset by ChipPowerOn", "RTC RAM lost with the power");
+        board.with(|r| write_uptime(r.uptime, 143));
+        assert_eq!(last(&board, CoreSw), "reset by CoreSw: last alive 143 s after its boot");
+        let seen = board.boot(SysRtcWdt, None).unwrap();
+        assert_eq!((seen.last, seen.brief()), (last(&board, SysRtcWdt).as_str(), "reset by SysRtcWdt"));
+        board.0[HEAD + 2 * TEXT] ^= 1;
+        assert_eq!(last(&board, CoreSw), "reset by CoreSw", "a torn uptime is none");
+    }
+
+    #[test]
     fn a_long_text_is_cut_at_a_character() {
         let seen = Board(EMPTY).boot(SysRtcWdt, Some(&"ä".repeat(TEXT))).unwrap();
         assert_eq!(seen.last, "ä".repeat(TEXT / 2));
@@ -424,6 +508,8 @@ mod tests {
         assert_eq!((crashes(), restart()), (None, Restart::PowerUp), "before the boot step");
         boot(Box::leak(Box::new(EMPTY)), Some(SysRtcWdt), Some("src/a.rs:1:2: boom"));
         assert_eq!((crashes().unwrap().last, restart()), ("src/a.rs:1:2: boom", Restart::Watchdog));
+        alive(7);
+        assert_eq!(with_record(|r| read_uptime(r.uptime)), Some(Some(7)));
         assert!(changed_now());
         assert!(!changed_now(), "told once");
         acknowledge();

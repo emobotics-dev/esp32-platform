@@ -13,7 +13,7 @@ are applications, and take it as a dev-dependency.
 | Module | What |
 |---|---|
 | `console` | The markers a board's console prints for a host to judge a capture by. Feature `console`: the `log` backend, its line format and filter, a tap, and the drain to the board's port, which `install` takes from the BSP: UART0 on any chip, or the ESP32-S3's USB-Serial-JTAG. A host that attaches late, after a reset, still gets the boot. `panic-handler`: the panic printed, the board reset by the watchdog, and a breadcrumb the next boot reports |
-| `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them, and the markers a test harness recognises one by |
+| `crash` | The crashes a board survived by restarting itself: counted, kept in RTC RAM until someone acknowledges them; the reason of the last reset of any kind and how long the run before it was up; and the markers a test harness recognises one by |
 | `trng` | A sample of the TRNG's words, printed on request for a host to judge their entropy |
 | `turn` | Turns at one resource for a fixed set of users, round robin, on atomics |
 | `stack` | Stacks painted before use and read as a high-water mark: a second core's, skipping what esp-hal parks at its bottom, and the main one (`paint_main_stack`, first thing in `main`) |

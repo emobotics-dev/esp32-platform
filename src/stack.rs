@@ -21,9 +21,19 @@ pub use main_stack::{main_stack_margin, main_stack_size, paint_main_stack};
 /// esp-hal's guard value.
 const PAINT: u32 = 0xA5A5_5A5A;
 
-/// Bytes left unpainted at the bottom: esp-hal's guard word sits 60 bytes up
-/// and painting it would disarm the watchpoint.
-pub const GUARD_RESERVE: usize = 64;
+/// Where esp-hal puts its guard word: its `stack-guard-offset`, read as its build reads it.
+const GUARD_OFFSET: usize = match option_env!("ESP_HAL_CONFIG_STACK_GUARD_OFFSET") {
+    None => 60,
+    Some(offset) => match usize::from_str_radix(offset, 10) {
+        Ok(offset) => offset,
+        Err(_) => panic!("ESP_HAL_CONFIG_STACK_GUARD_OFFSET is no decimal number"),
+    },
+};
+
+/// Bytes left unpainted at the bottom, through esp-hal's guard word: a write to
+/// it is what the watchpoint reports. An application asserts that this reaches
+/// `STACK_GUARD_END` where its esp-hal has it.
+pub const GUARD_RESERVE: usize = GUARD_OFFSET + size_of::<u32>();
 
 /// Left unpainted below the stack pointer, for the painting loop's own frame
 /// and the register spill under it.
