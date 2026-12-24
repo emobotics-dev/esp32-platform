@@ -24,6 +24,7 @@ are applications, and take it as a dev-dependency.
 | `app_core` | Feature `app-core`: an esp-rtos executor started on the second core |
 | `watchdog` | Feature `watchdog`: the RTC watchdog, fed by the executor whose wedging resets the chip |
 | `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
+| `rmt` | Feature `rmt`: a 1-Wire bus and its DS18B20 thermometers, powered or parasitic, on RMT channels the board assigns |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
 
 ## The radio crate

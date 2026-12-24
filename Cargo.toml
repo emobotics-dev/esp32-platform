@@ -59,6 +59,8 @@ ppa = [
 ]
 # The engine behind LVGL's PPA draw unit, as the ESP-IDF calls it makes (`ppa::lvgl`).
 ppa-lvgl = ["ppa"]
+# A 1-Wire bus with DS18B20s, on RMT channels (`rmt`).
+rmt = ["dep:embassy-futures", "dep:embassy-time", "dep:esp-hal"]
 esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
 esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
 esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-sync?/esp32s31"]
@@ -71,7 +73,7 @@ atomic-waker = { version = "1.1.2", default-features = false }
 # `flash`'s switch runs with interrupts off.
 critical-section = { version = "1.2", optional = true }
 embassy-executor = { version = "0.10.0", optional = true, default-features = false }
-# `select`: the USB drain waits for new lines or for the port, whichever comes.
+# `select`: the USB drain waits for new lines or for the port, `rmt` for a pulse or its timeout.
 embassy-futures = { version = "0.1.2", optional = true }
 embassy-sync = "0.8"
 embassy-time = { version = "0.5.2", optional = true }

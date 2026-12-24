@@ -19,6 +19,7 @@
 //! - `watchdog` (feature `watchdog`): the RTC watchdog, fed by an executor.
 //! - `aes` (feature `aes`): one-block AES-128 on the accelerator.
 //! - `ppa` (feature `ppa`): the ESP32-S31's pixel engine; `ppa::lvgl` (feature `ppa-lvgl`) behind LVGL's draw unit.
+//! - `rmt` (feature `rmt`): a 1-Wire bus with DS18B20 thermometers.
 //! - [`must_spawn!`]: spawn a task or panic, naming it.
 
 #![cfg_attr(not(test), no_std)]
@@ -53,6 +54,8 @@ pub mod mem;
 pub mod monitor;
 #[cfg(any(test, all(feature = "ppa", feature = "esp32s31")))]
 pub mod ppa;
+#[cfg(any(test, feature = "rmt"))]
+pub mod rmt;
 pub mod stack;
 pub mod trng;
 pub mod turn;
