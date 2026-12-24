@@ -59,7 +59,7 @@ ppa = [
 ]
 # The engine behind LVGL's PPA draw unit, as the ESP-IDF calls it makes (`ppa::lvgl`).
 ppa-lvgl = ["ppa"]
-# A 1-Wire bus with DS18B20s, on RMT channels (`rmt`).
+# A 1-Wire bus with DS18B20s, and an SK6812 strip, on RMT channels (`rmt`).
 rmt = ["dep:embassy-futures", "dep:embassy-time", "dep:esp-hal"]
 esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
 esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
