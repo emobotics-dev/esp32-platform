@@ -85,18 +85,26 @@ impl fmt::Write for IntoRing {
 /// For the application's `#[panic_handler]`; the `panic-handler` feature
 /// provides one.
 pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    static FIRST: AtomicBool = AtomicBool::new(false);
+    const NONE: u32 = u32::MAX;
+    /// The core that panicked first.
+    static FIRST: AtomicU32 = AtomicU32::new(NONE);
+    // First, so no interrupt's frames stack on the panic's.
+    // SAFETY: never released; the program has ended.
+    let _ = unsafe { esp_sync::raw::RawLock::enter(&esp_sync::raw::SingleCoreInterruptLock) };
     arm_reset();
-    // The first panic prints and leaves the crumb. A second, on the other core
-    // or inside the first one's formatting, only helps drain.
-    if !FIRST.swap(true, Ordering::AcqRel) {
-        record(info);
+    let this = Cpu::current() as u32;
+    match FIRST.compare_exchange(NONE, this, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => record(info),
+        // Inside the first one's formatting: what it got to is still drained.
+        Err(first) if first == this => {}
+        // The other core reports its own, and stops this one.
+        Err(_) => halt(),
     }
     drain()
 }
 
-/// The first panic's crumb and print. Not inlined: its frame is gone before
-/// [`drain`] runs, so the two never stack.
+/// The first panic's crumb, then its print, with the other core stopped. Not
+/// inlined: its frame is gone before [`drain`] runs, so the two never stack.
 #[inline(never)]
 fn record(info: &core::panic::PanicInfo<'_>) {
     let (file, line, column) = info.location().map_or(("?", 0, 0), |l| (l.file(), l.line(), l.column()));
@@ -108,6 +116,7 @@ fn record(info: &core::panic::PanicInfo<'_>) {
         crumb::encode(words, file, line, column, info.message(), digest.0, trap);
         store_crumb(words);
     });
+    stop_other_core();
     let _ = write!(
         IntoRing,
         "\r\n{PANIC} panicked at {}:{line}:{column}:\n{}\r\n",
@@ -167,18 +176,25 @@ fn arm_reset() {
     rwdt.enable();
 }
 
-/// Wait for the reset with nothing left running that could feed the watchdog.
-fn halt() -> ! {
-    // SAFETY: never released; the chip resets, or a debugger takes over.
-    let _ = unsafe { esp_sync::raw::RawLock::enter(&esp_sync::raw::SingleCoreInterruptLock) };
+/// Stop the other core, so the port has one writer and nothing feeds the
+/// watchdog. Under the ring's lock, which it would keep if stopped holding it.
+fn stop_other_core() {
     let other = match Cpu::current() {
         Cpu::ProCpu => Cpu::AppCpu,
         Cpu::AppCpu => Cpu::ProCpu,
     };
-    // SAFETY: as above, nothing runs on the other core again.
-    unsafe {
+    // SAFETY: the program has ended, nothing runs on the other core again.
+    let park = || unsafe {
         esp_hal::system::CpuControl::new(esp_hal::peripherals::CPU_CTRL::steal()).park_core(other);
+    };
+    // `None`: this core panicked inside the ring, so it has the lock.
+    if with_ring(|_| park()).is_none() {
+        park();
     }
+}
+
+/// Wait for the reset.
+fn halt() -> ! {
     loop {
         core::sync::atomic::compiler_fence(Ordering::SeqCst);
     }
