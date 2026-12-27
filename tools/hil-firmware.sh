@@ -2,7 +2,7 @@
 # The firmware's board pass: builds both images for <chip>, writes and replaces
 # them, checks its boot (QIO, PSRAM, second core, watchdog), takes the monitor
 # report, AES, the pixel engine (ESP32-S31), the cores' wakes of each other, a stream, a flood, a software reset, a panic,
-# the second core's stack guard and stack pointer monitor, a wedge, and (ESP32-S3) a USB re-enumeration,
+# the second core's stack guard and stack pointer monitor, a wedge, a hang in start-up, and (ESP32-S3) a USB re-enumeration,
 # then the on-target tests.
 # usage: tools/hil-firmware.sh <board> <board-id> <esp32|esp32s3|esp32s31>
 # <board> is a hil.toml name; <board-id> the MAC or adapter serial the tests take.
@@ -97,6 +97,12 @@ rc=$?; t=$(ls "$out"/wedge/*transcript.log | tail -1)
 grep -aE "reset: " "$t" | tail -1 | cut -c1-200
 [ $rc -eq 0 ] && grep -aqE "\[CRASH\] 1 since .*reset by Sys(RtcWdt|Rwdt)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "wedge: rc=$rc, expected the RTC watchdog's reset in the crash record and no panic"; echo STOPPED; exit 1; }
 last_reset "$t" "Sys(RtcWdt|Rwdt)" 0 3
+# A hang in start-up, before any task has fed the watchdog: armed already, it resets the chip.
+echo "== start-up hang"
+$H --board "$board" --expect-image "$main" --await-boot "tick 1" --send h --capture 15 --until "last reset by Sys" --out "$out/hang" >"$out/hang.log" 2>&1
+rc=$?; t=$(ls "$out"/hang/*transcript.log | tail -1)
+grep -aE "reset: " "$t" | tail -1 | cut -c1-200
+[ $rc -eq 0 ] && grep -aqE "\[CRASH\] 1 since .*reset by Sys(RtcWdt|Rwdt)" "$t" && ! grep -aq "\[PANIC\]" "$t" || { echo "start-up hang: rc=$rc, expected the RTC watchdog's reset in the crash record and no panic"; echo STOPPED; exit 1; }
 # ESP32-S3: USB detached, so the device re-enumerates and the claim must follow it.
 if [ "$chip" = esp32s3 ]; then
   echo "== re-enumeration"

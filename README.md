@@ -22,7 +22,7 @@ are applications, and take it as a dev-dependency.
 | `flash` | Feature `flash`, ESP32-S3 and ESP32-S31: the flash raised to QIO whichever bootloader was written, and the fetch mode read back |
 | `mem` | Feature `heap`: `init_heap_sized!` for the DRAM regions at the board's sizes, DMA-safe buffers, free bytes. `psram`: PSRAM mapped private or split onto the global heap, atomics kept out of it at compile time. Needs opt-level > 0 |
 | `app_core` | Feature `app-core`: an esp-rtos executor started on the second core |
-| `watchdog` | Feature `watchdog`: the RTC watchdog, fed by the executor whose wedging resets the chip |
+| `watchdog` | Feature `watchdog`: the RTC watchdog, armed at once and fed by the executor whose wedging resets the chip |
 | `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
 | `rmt` | Feature `rmt`: a 1-Wire bus and its DS18B20 thermometers, powered or parasitic; and an SK6812 LED strip. Each takes RMT channels the board assigns |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
@@ -148,7 +148,7 @@ splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
 It takes these console bytes: `v` for the identity again, `m` for the
 monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
 reset itself, `e` for AES's known answer, `w` to wedge its executor until the
-watchdog resets it, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
+watchdog resets it, `h` for the same in its next start-up, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
 boot reports where it panicked; a flood leaves a loss mark the harness refuses
 a capture for. The `alt` feature builds a
 second image of the same chip, for a write that must replace the first, and
@@ -177,7 +177,7 @@ each, and each joins the Wi-Fi network the other hosts.
 `tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
 one chip: it builds both images, writes and replaces them, checks the boot's
 lines, takes AES's answer and the monitor's report, then a flood the harness
-must refuse, a panic whose breadcrumb the next boot must report and a wedge the
+must refuse, a panic whose breadcrumb the next boot must report and a wedge and a hang in start-up the
 watchdog must reset, and ends with those tests. Its captures land in
 `work/hil/firmware-<board>/`.
 

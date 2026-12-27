@@ -20,7 +20,8 @@
 //! | `o` | ESP32-S3, ESP32-S31: the second core's stack overflowed: the stack pointer monitor's panic |
 //! | `x` | 20,000 wakes of the second core and back: no wait between the cores that never ends |
 //! | `e` | the AES-128 known answer of FIPS-197, appendix C.1 |
-//! | `w` | the executor wedged: the RTC watchdog's reset |
+//! | `w` | the executor wedged with interrupts masked: the RTC watchdog's reset |
+//! | `h` | a reset, then a hang in start-up before any task has run: the RTC watchdog's reset |
 //! | `c` | ESP32-S31: the pixel engine's fills and blends read back, and its queue under load |
 //! | `u` | ESP32-S3: USB detached for a second, so the host re-enumerates it |
 #![no_std]
@@ -35,7 +36,6 @@ use esp_hal::{
     debugger::STACK_GUARD_END,
     interrupt::Priority,
     psram::PsramConfig,
-    rtc_cntl::Rtc,
     system::{Cpu, Stack},
     timer::timg::TimerGroup,
 };
@@ -44,6 +44,7 @@ use esp32_platform::{
     crash, identity,
     monitor::SystemMonitor,
     stack::GUARD_RESERVE,
+    watchdog,
 };
 
 #[cfg(feature = "esp32s31")]
@@ -231,13 +232,20 @@ async fn keep_uptime() -> ! {
     crash::keep_uptime().await
 }
 
-/// How long the RTC watchdog waits unfed, and how often it is fed.
+/// How long the RTC watchdog waits unfed.
 const WDT_TIMEOUT: Duration = Duration::from_secs(4);
-const WDT_FEED: Duration = Duration::from_secs(1);
 
-#[embassy_executor::task]
-async fn watchdog(rtc: Rtc<'static>) -> ! {
-    esp32_platform::watchdog::feed_loop(rtc, WDT_TIMEOUT, WDT_FEED).await
+/// Set by `h` for the next boot, which clears it: that boot hangs once.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut HANG_IN_START_UP: u32 = 0;
+
+/// Hang this core with its interrupts masked.
+fn hang() -> ! {
+    critical_section::with(|_| {
+        loop {
+            core::hint::spin_loop();
+        }
+    })
 }
 
 /// D+ left unpulled for a second: the host sees the device leave and come
@@ -298,6 +306,7 @@ async fn main(spawner: Spawner) -> ! {
     // Before the first line: setting UART0 up garbles what is still leaving its FIFO.
     let rx = console::install(spawner, port::transport!(p), LOG).expect("the console's port comes up once");
     let mut console = port::Console::new(rx);
+    watchdog::start(p.RTC_TIMER, spawner, WDT_TIMEOUT).expect("the feeding task starts once");
     // At the PMIC's power-on 3.3 V, an idle CoreS3 has cut itself off. After the console,
     // so the DCDC1 readback reaches the capture.
     #[cfg(feature = "esp32s3")]
@@ -310,6 +319,12 @@ async fn main(spawner: Spawner) -> ! {
     crash::boot(unsafe { &mut *crashes }, esp_hal::system::reset_reason(), crumb.as_ref());
     crash::log_restart();
     crash::acknowledge();
+    let hang_in_start_up = &raw mut HANG_IN_START_UP;
+    // SAFETY: `main` runs once per boot, and nothing else names the static.
+    let hang_in_start_up = unsafe { &mut *hang_in_start_up };
+    if core::mem::take(hang_in_start_up) != 0 {
+        hang();
+    }
     esp32_platform::must_spawn!(spawner, keep_uptime());
     if psram_check(p.PSRAM) {
         log::info!("psram: ok");
@@ -328,7 +343,6 @@ async fn main(spawner: Spawner) -> ! {
             esp32_platform::must_spawn!(spawner, echo());
         },
     );
-    esp32_platform::must_spawn!(spawner, watchdog(Rtc::new(p.RTC_TIMER)));
     let mut aes = esp32_platform::aes::Aes128::new(p.AES);
     if let Some(crumb) = crumb {
         log::warn!("{PREV_PANIC} {crumb}");
@@ -358,9 +372,11 @@ async fn main(spawner: Spawner) -> ! {
             Either::First(Some(b'c')) => compose::check(&mut ppa).await,
             #[cfg(feature = "esp32s3")]
             Either::First(Some(b'u')) => usb_reconnect().await,
-            Either::First(Some(b'w')) => loop {
-                core::hint::spin_loop();
-            },
+            Either::First(Some(b'w')) => hang(),
+            Either::First(Some(b'h')) => {
+                *hang_in_start_up = 1;
+                esp_hal::system::software_reset()
+            }
             Either::First(_) => {}
             Either::Second(()) => {
                 ticks += 1;
