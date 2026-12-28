@@ -28,7 +28,7 @@ fn main() {
 }
 
 /// Refuse a linker that mislinks Espressif's GNU-assembled Wi-Fi blobs: link
-/// `linker-check/gnu-relocs.o` (the two relocations that broke, see its source) with
+/// `tests/fixtures/gnu-relocs.o` (the two relocations that broke, see its source) with
 /// the linker cargo resolved for this target, and check the jump-table word.
 ///
 /// A wrong word links cleanly and dies on the board: esp-clang's ld.lld wrote
@@ -37,7 +37,7 @@ fn main() {
 /// PATH found first. So this runs again whenever PATH or the linker setting changes.
 fn linker_check() {
     let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR set"));
-    let object = dir.join("linker-check/gnu-relocs.o");
+    let object = dir.join("tests/fixtures/gnu-relocs.o");
     println!("cargo:rerun-if-changed={}", object.display());
     // Cargo sets RUSTC_LINKER itself and does not re-run a build script when only the
     // setting behind it changes: watch the setting, and PATH, which resolves a bare name.

@@ -697,7 +697,7 @@ mod tests {
         const CAPTURED: &str =
             "identity: esp32-platform-fw version=platform-fw/32s3/064424d9+ app_elf_sha256=e24b479a311a";
         const ELF_SHA256_PREFIX: &str = "e24b479a311a";
-        let desc = identity::from_elf(include_bytes!("../../fixtures/appdesc-esp32s3.bin")).expect("a descriptor");
+        let desc = identity::from_elf(include_bytes!("../tests/fixtures/appdesc-esp32s3.bin")).expect("a descriptor");
         let want = ExpectedImage {
             version: desc.version,
             project_name: desc.project_name,

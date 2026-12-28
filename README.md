@@ -35,7 +35,7 @@ application patches in the esp-hal fork, the only source of this esp-radio versi
 ## `must_spawn!` and the linker check
 
 `must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
-linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`linker-check/`).
+linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`tests/fixtures/gnu-relocs.s`).
 
 Planned, from the code the board support crates and applications each carry:
 hang detection.
