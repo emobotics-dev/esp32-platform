@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The radio crate's board pass, on two boards: BLE on each, then Wi-Fi with the
+# The radio's board pass, on two boards: BLE on each, then Wi-Fi with the
 # first as the access point and the second as the station, then the other way round.
 # usage: tools/hil-radio.sh <board> <esp32|esp32s3|esp32s31> <board> <esp32|esp32s3|esp32s31>
 # A <board> is a hil.toml name.

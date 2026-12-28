@@ -9,15 +9,13 @@ publish = false
 description = "esp32-platform on a chip: the image its harness is tested with, one per chip"
 
 # Its own workspace: it builds for a chip only, and the host workspace must not try.
-# The radio crate is built here, with the esp-hal fork patched in below.
 [workspace]
-members = ["../radio"]
 
 [features]
-esp32 = ["esp-hal/esp32", "esp-rtos/esp32", "esp-alloc/esp32", "esp32-platform/esp32", "esp32-platform-radio/esp32"]
+esp32 = ["esp-hal/esp32", "esp-rtos/esp32", "esp-alloc/esp32", "esp32-platform/esp32"]
 # The S3 image is the CoreS3's: it sets the board's power path up, DCDC1 at 3.1 V, first.
-esp32s3 = ["esp-hal/esp32s3", "esp-rtos/esp32s3", "esp-alloc/esp32s3", "esp32-platform/esp32s3", "esp32-platform-radio/esp32s3", "dep:m5stack-core", "m5stack-core/cores3"]
-esp32s31 = ["esp-hal/esp32s31", "esp-rtos/esp32s31", "esp-alloc/esp32s31", "esp32-platform/esp32s31", "esp32-platform-radio/esp32s31", "esp32-platform/ppa-lvgl"]
+esp32s3 = ["esp-hal/esp32s3", "esp-rtos/esp32s3", "esp-alloc/esp32s3", "esp32-platform/esp32s3", "dep:m5stack-core", "m5stack-core/cores3"]
+esp32s31 = ["esp-hal/esp32s31", "esp-rtos/esp32s31", "esp-alloc/esp32s31", "esp32-platform/esp32s31", "esp32-platform/ppa-lvgl"]
 # A second image of the same chip, for a write that must replace the first.
 alt = []
 # The monitor's exact poll timing and per-thread CPU accounting.
@@ -30,8 +28,7 @@ embassy-futures = "0.1.2"
 embassy-sync = "0.8"
 embassy-time = "0.5.2"
 embedded-io-async = "0.7"
-esp32-platform = { path = "..", features = ["identity", "monitor", "console", "panic-handler", "flash", "psram", "app-core", "watchdog", "aes"] }
-esp32-platform-radio = { path = "../radio", features = ["ble", "wifi"] }
+esp32-platform = { path = "..", features = ["identity", "monitor", "console", "panic-handler", "flash", "psram", "app-core", "watchdog", "aes", "ble", "wifi"] }
 # The radio image's stack: UDP over IPv6.
 embassy-net = { version = "0.9.1", default-features = false, features = ["proto-ipv6", "udp"] }
 # The esp-hal family at the emobotics fork revision: one source for all chips.

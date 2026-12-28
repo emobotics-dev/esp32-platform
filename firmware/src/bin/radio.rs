@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `esp32-platform-radio` on a chip. One console byte picks what the radio does
+//! `esp32_platform::radio` on a chip. One console byte picks what the radio does
 //! until the next reset:
 //!
 //! | Byte | Answer |
@@ -20,10 +20,12 @@ use embassy_time::{Duration, with_timeout};
 use embedded_io_async::Read;
 use esp_hal::{peripherals::BT, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::{ble::controller::BleConnector, wifi::AuthenticationMethodConfig};
-use esp32_platform::{console, identity};
-use esp32_platform_radio::{
-    ble::{self, Activity},
-    wifi::{self, Role, Settings},
+use esp32_platform::{
+    console, identity,
+    radio::{
+        ble::{self, Activity},
+        wifi::{self, Role, Settings},
+    },
 };
 use static_cell::StaticCell;
 

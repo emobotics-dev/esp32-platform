@@ -1125,12 +1125,14 @@ dependencies = [
  "critical-section",
  "embassy-executor",
  "embassy-futures",
+ "embassy-net",
  "embassy-sync 0.8.0",
  "embassy-time",
  "embedded-io-async 0.7.0",
  "esp-alloc",
  "esp-bootloader-esp-idf",
  "esp-hal",
+ "esp-radio",
  "esp-radio-rtos-driver",
  "esp-rtos",
  "esp-sync",
@@ -1165,25 +1167,10 @@ dependencies = [
  "esp-rtos",
  "esp32-platform",
  "esp32-platform-build",
- "esp32-platform-radio",
  "heapless 0.9.4",
  "log",
  "m5stack-core",
  "static_cell",
-]
-
-[[package]]
-name = "esp32-platform-radio"
-version = "0.1.0"
-dependencies = [
- "embassy-executor",
- "embassy-futures",
- "embassy-net",
- "embassy-time",
- "esp-hal",
- "esp-radio",
- "esp-rtos",
- "log",
 ]
 
 [[package]]

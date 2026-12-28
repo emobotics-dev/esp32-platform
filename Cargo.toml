@@ -10,7 +10,7 @@ description = "What every ESP32 application needs beside its board (no_std): the
 [workspace]
 members = ["build", "hil"]
 # `work/` holds scratch checkouts of other repositories, which build as themselves.
-exclude = ["firmware", "radio", "work"]
+exclude = ["firmware", "work"]
 
 [features]
 # The application descriptor and the identity line (`identity`), for one chip.
@@ -61,9 +61,24 @@ ppa = [
 ppa-lvgl = ["ppa"]
 # A 1-Wire bus with DS18B20s, and an SK6812 strip, on RMT channels (`rmt`).
 rmt = ["dep:embassy-futures", "dep:embassy-time", "dep:esp-hal"]
-esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-sync?/esp32"]
-esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-sync?/esp32s3"]
-esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-sync?/esp32s31"]
+# A Wi-Fi network hosted or joined, with an embassy-net stack on it (`radio::wifi`).
+wifi = [
+    "dep:embassy-executor",
+    "dep:embassy-futures",
+    "dep:embassy-net",
+    "dep:embassy-time",
+    "dep:esp-hal",
+    "dep:esp-radio",
+    "dep:esp-rtos",
+    "embassy-executor/nightly",
+    "esp-radio/wifi",
+    "esp-rtos/esp-radio",
+]
+# The BLE controller, for a host such as trouble (`radio::ble`).
+ble = ["dep:esp-hal", "dep:esp-radio", "dep:esp-rtos", "esp-radio/ble", "esp-rtos/esp-radio"]
+esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-radio?/esp32", "esp-sync?/esp32"]
+esp32s3 = ["esp-bootloader-esp-idf?/esp32s3", "esp-alloc?/esp32s3", "esp-rtos?/esp32s3", "esp-hal?/esp32s3", "esp-radio?/esp32s3", "esp-sync?/esp32s3"]
+esp32s31 = ["esp-bootloader-esp-idf?/esp32s31", "esp-alloc?/esp32s31", "esp-rtos?/esp32s31", "esp-hal?/esp32s31", "esp-radio?/esp32s31", "esp-sync?/esp32s31"]
 
 [dependencies]
 # `mem`'s allocator-typed buffers. 0.3: the version esp-alloc implements `Allocator` for.
@@ -75,6 +90,7 @@ critical-section = { version = "1.2", optional = true }
 embassy-executor = { version = "0.10.0", optional = true, default-features = false }
 # `select`: the USB drain waits for new lines or for the port, `rmt` for a pulse or its timeout.
 embassy-futures = { version = "0.1.2", optional = true }
+embassy-net = { version = "0.9.1", optional = true, default-features = false, features = ["medium-ethernet"] }
 embassy-sync = "0.8"
 embassy-time = { version = "0.5.2", optional = true }
 # The crates.io releases, so they unify with the ones the application's esp-hal patch provides.
@@ -84,6 +100,8 @@ esp-rtos = { version = "0.4.0", optional = true, default-features = false }
 # `unstable`: the console's transports, register blocks, RTC watchdog and core parking.
 esp-hal = { version = "1.2", optional = true, features = ["unstable"] }
 esp-sync = { version = "0.3", optional = true }
+# `wifi`, `ble`: this version is only in the esp-hal fork, which the application patches in.
+esp-radio = { version = "1.0.0-beta.2", optional = true, features = ["log-04", "unstable"] }
 # `ppa`: the semaphore a waiting thread parks on.
 esp-radio-rtos-driver = { version = "0.4.2", optional = true }
 # `ppa`: registers esp-hal has no driver for. The PAC esp-hal pins; move it with esp-hal's.
@@ -100,3 +118,19 @@ critical-section = { version = "1.2", features = ["std"] }
 
 [lints.rust]
 warnings = "deny"
+
+# This repository's own builds, as an application does: esp-hal's fork at one revision.
+[patch.crates-io]
+esp-alloc = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-hal = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-metadata-generated = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-phy = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-radio = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-riscv-rt = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-rtos = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+esp-sync = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+xtensa-lx = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
+xtensa-lx-rt = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "97124a74bd6c1f90daff8306a2597dd9fffd7233" }
