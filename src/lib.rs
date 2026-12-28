@@ -8,6 +8,7 @@
 //! - [`console`]: the `log` backend, drained to the board's port, and the panic print (feature `console`); its markers.
 //! - [`crash`]: the crashes a board survived, kept until someone has seen them.
 //! - [`identity`]: the image's descriptor and the one line it names itself by.
+//! - `build_mark` (feature `build-mark`): the commit in that descriptor, from an application's build script.
 //! - [`turn`]: turns at one resource, first come first served, for a fixed set of users.
 //! - [`trng`]: a sample of the TRNG's words, printed for a host to judge their entropy.
 //! - [`stack`]: stacks painted before use and read as a high-water mark: a second core's and the main one.
@@ -23,7 +24,8 @@
 //! - `rmt` (feature `rmt`): a 1-Wire bus with DS18B20 thermometers; an SK6812 LED strip.
 //! - [`must_spawn!`]: spawn a task or panic, naming it.
 
-#![cfg_attr(not(test), no_std)]
+// `build_mark` runs in a build script, on the host.
+#![cfg_attr(not(any(test, all(feature = "build-mark", not(target_os = "none")))), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 #![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
@@ -44,6 +46,8 @@ use esp_rtos as _;
 pub mod aes;
 #[cfg(feature = "app-core")]
 pub mod app_core;
+#[cfg(all(feature = "build-mark", not(target_os = "none")))]
+pub mod build_mark;
 pub mod console;
 pub mod crash;
 pub mod deadline;

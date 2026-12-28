@@ -121,8 +121,8 @@ An application enables `identity` and its chip's feature (`esp32`, `esp32s3` or
 esp-hal comes from, as it already does for esp-hal. Then:
 
 ```rust
-// build.rs, with esp32-platform-build as a build dependency
-esp32_platform_build::emit_identity_env("s3", 8); // features tag, hash digits
+// build.rs, with esp32-platform and its feature `build-mark` as a build dependency
+esp32_platform::build_mark::emit_identity_env("s3", 8); // features tag, hash digits
 
 // main.rs: once per binary, then print the line at boot and on request
 esp32_platform::app_desc!("myapp"); // or app_desc!() for <package>/<binary>

@@ -8,13 +8,15 @@ publish = false
 description = "What every ESP32 application needs beside its board (no_std): the crashes a board survived, its identity, its health"
 
 [workspace]
-members = ["build", "hil"]
+members = ["hil"]
 # `work/` holds scratch checkouts of other repositories, which build as themselves.
 exclude = ["work"]
 
 [features]
 # The application descriptor and the identity line (`identity`), for one chip.
 identity = ["dep:esp-bootloader-esp-idf"]
+# For an application's build script: the commit in its descriptor (`build_mark`).
+build-mark = ["dep:vergen-gitcl"]
 # Health reporting (`monitor`, `heap`): scheduling latency, heap regions, stacks.
 monitor = ["dep:esp-alloc", "esp-alloc/internal-heap-stats", "dep:embassy-time"]
 # Time every executor poll exactly and name the task, via embassy-executor's trace hooks.
@@ -112,6 +114,11 @@ portable-atomic = { version = "1.15", optional = true, default-features = false 
 heapless = "0.9.4"
 log = "0.4.35"
 rtos-trace = { version = "0.2.1", optional = true }
+
+# `build_mark`: finds the repository's real `.git` and emits the `rerun-if-changed` paths a
+# hand-rolled reader gets wrong for any crate below the repository root.
+[target.'cfg(not(target_os = "none"))'.dependencies]
+vergen-gitcl = { version = "10.1.0", optional = true, features = ["emit_and_set"] }
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 critical-section = { version = "1.2", features = ["std"] }

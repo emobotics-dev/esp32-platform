@@ -1306,12 +1306,6 @@ dependencies = [
  "portable-atomic",
  "rtos-trace",
  "static_cell",
-]
-
-[[package]]
-name = "esp32-platform-build"
-version = "0.1.0"
-dependencies = [
  "vergen-gitcl",
 ]
 
