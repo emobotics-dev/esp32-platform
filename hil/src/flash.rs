@@ -690,7 +690,7 @@ mod tests {
         assert!(want.matched_by(&have), "board {have}, image {want}");
     }
 
-    /// Captured on an ESP32-S3 running `firmware/`, against that image's
+    /// Captured on an ESP32-S3 running `examples/board_pass`, against that image's
     /// descriptor bytes and the `sha256sum` of its ELF.
     #[test]
     fn a_captured_line_matches_the_descriptor_of_its_image() {

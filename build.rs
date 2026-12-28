@@ -9,6 +9,10 @@ use std::{
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // The examples are firmware images and need esp-hal's linker script.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") && Path::new("examples").is_dir() {
+        println!("cargo:rustc-link-arg-examples=-Tlinkall.x");
+    }
     // Every application links through this crate: check its linker here, once.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("xtensa") {
         linker_check();

@@ -49,8 +49,8 @@ jobs:
       # The host's rustdoc does not see what exists on a chip only.
       - run: RUSTDOCFLAGS="-D warnings" cargo doc -Zbuild-std=core,alloc --locked --release --no-deps --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,psram,app-core,watchdog,aes,rmt,wifi,ble,embassy-net/proto-ipv6,embassy-net/udp,${{ matrix.chip }}${{ matrix.only }} --target ${{ matrix.target }}
 
-  firmware:
-    name: Firmware (${{ matrix.chip }})
+  examples:
+    name: Examples (${{ matrix.chip }})
     runs-on: [rust, esp32]
     container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     strategy:
@@ -58,19 +58,19 @@ jobs:
         include:
           - { chip: esp32, target: xtensa-esp32-none-elf }
           - { chip: esp32s3, target: xtensa-esp32s3-none-elf }
-          - { chip: esp32s31, target: riscv32imafc-unknown-none-elf }
-    defaults:
-      run:
-        working-directory: firmware
+          - { chip: esp32s31, target: riscv32imafc-unknown-none-elf, only: ",ppa-lvgl" }
+    env:
+      BUILD: -Zbuild-std=core,alloc --profile firmware --locked --target ${{ matrix.target }}
+      BOARD_PASS: identity,monitor,console,panic-handler,flash,psram,app-core,watchdog,aes,${{ matrix.chip }}${{ matrix.only }}
+      RADIO: identity,console,panic-handler,heap,wifi,ble,${{ matrix.chip }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo fmt --all --check
-      - run: cargo clippy --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }} -- -D warnings
-      - run: cargo clippy --release --locked --features ${{ matrix.chip }},trace --target ${{ matrix.target }} -- -D warnings
-      # Linked, not only checked: the image is what the harness's on-target tests write.
-      - run: cargo build --release --locked --features ${{ matrix.chip }} --target ${{ matrix.target }}
-      - run: cargo build --release --locked --features ${{ matrix.chip }},alt --target ${{ matrix.target }}
-      - run: cargo build --release --locked --features ${{ matrix.chip }},trace --target ${{ matrix.target }}
+      - run: cargo clippy $BUILD --example board_pass --features $BOARD_PASS -- -D warnings
+      - run: cargo clippy $BUILD --example radio --features $RADIO -- -D warnings
+      # Linked, not only checked, and each with its own features: the images the board tests write.
+      - run: cargo build $BUILD --example board_pass --features $BOARD_PASS
+      - run: cargo build $BUILD --example board_pass --features $BOARD_PASS,exec-trace,rtos-trace
+      - run: cargo build $BUILD --example radio --features $RADIO
 
   miri:
     name: Miri (turn's atomics and stack's raw memory, 32 thread schedules)

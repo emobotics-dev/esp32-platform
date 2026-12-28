@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `h` | hosts the network and answers each UDP datagram |
 //! | `j` | joins it, and has [`ECHOES`] datagrams answered: `wifi: ok` |
-//! | `b` | scans, advertises beside the scan, and hears [`ADVERTS`] adverts: `ble: ok` |
+//! | `b` | scans, advertises beside the scan, and hears [`ADVERTS`] adverts: `ble: ok`. Advertises on for another board |
 #![no_std]
 #![no_main]
 #![feature(impl_trait_in_assoc_type)]
@@ -29,7 +29,7 @@ use esp32_platform::{
 };
 use static_cell::StaticCell;
 
-#[path = "../port.rs"]
+#[path = "../common/port.rs"]
 mod port;
 
 esp32_platform::app_desc!("platform-radio");
@@ -199,6 +199,7 @@ async fn command(hci: &mut BleConnector<'_>, opcode: u16, params: &[u8]) -> u8 {
     }
 }
 
+/// Advertises until the reset, also after its own check: another board's needs it.
 async fn run_ble(bt: BT<'static>) {
     let mut hci = match ble::controller(bt, Activity { adverts: 1, connections: 0 }) {
         Ok(hci) => hci,
@@ -236,6 +237,9 @@ async fn run_ble(bt: BT<'static>) {
         }
     }
     log::info!("ble: ok, {heard} adverts heard beside our own");
+    loop {
+        event(&mut hci).await;
+    }
 }
 
 #[esp_rtos::main]

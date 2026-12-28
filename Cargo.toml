@@ -10,7 +10,7 @@ description = "What every ESP32 application needs beside its board (no_std): the
 [workspace]
 members = ["build", "hil"]
 # `work/` holds scratch checkouts of other repositories, which build as themselves.
-exclude = ["firmware", "work"]
+exclude = ["work"]
 
 [features]
 # The application descriptor and the identity line (`identity`), for one chip.
@@ -113,8 +113,40 @@ heapless = "0.9.4"
 log = "0.4.35"
 rtos-trace = { version = "0.2.1", optional = true }
 
-[dev-dependencies]
+[target.'cfg(not(target_os = "none"))'.dev-dependencies]
 critical-section = { version = "1.2", features = ["std"] }
+
+# The examples: this library on a chip.
+[target.'cfg(target_os = "none")'.dev-dependencies]
+critical-section = "1.2"
+embassy-executor = { version = "0.10.0", features = ["nightly"] }
+embassy-futures = "0.1.2"
+embassy-net = { version = "0.9.1", default-features = false, features = ["medium-ethernet", "proto-ipv6", "udp"] }
+embassy-time = "0.5.2"
+embedded-io-async = "0.7"
+esp-alloc = "0.11.0"
+esp-hal = { version = "1.2", features = ["unstable"] }
+esp-radio = { version = "1.0.0-beta.2", features = ["unstable"] }
+esp-rtos = { version = "0.4.0", features = ["embassy", "esp-alloc"] }
+static_cell = "2.1.1"
+
+# The ESP32-S3's board is a CoreS3: its power path and VBUS input limit come first.
+[target.xtensa-esp32s3-none-elf.dev-dependencies]
+m5stack-core = { git = "https://github.com/emobotics-dev/m5stack-core.git", rev = "2edfe3abb171aad5b82d135eb4ead704dd95fc72", default-features = false, features = ["cores3"] }
+
+[[example]]
+name = "board_pass"
+required-features = ["identity", "monitor", "console", "panic-handler", "flash", "psram", "app-core", "watchdog", "aes"]
+
+[[example]]
+name = "radio"
+required-features = ["identity", "console", "panic-handler", "heap", "wifi", "ble"]
+
+# The examples' release build.
+[profile.firmware]
+inherits = "release"
+opt-level = "s"
+debug = true
 
 [lints.rust]
 warnings = "deny"

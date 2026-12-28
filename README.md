@@ -133,30 +133,26 @@ The build mark is `<prefix>/<features>/<commit><+ if dirty>`, at most 31 bytes;
 a longer one does not compile. An image without this line can still be written,
 with `esp32-hil --write`, but not verified.
 
-## The firmware
+## The examples
 
-`firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
-ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, all through this crate's console. At boot it raises the flash to QIO,
-splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
-It takes these console bytes: `v` for the identity again, `m` for the
-monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
-reset itself, `e` for AES's known answer, `w` to wedge its executor until the
-watchdog resets it, `h` for the same in its next start-up, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
-boot reports where it panicked; a flood leaves a loss mark the harness refuses
-a capture for. The `alt` feature builds a
-second image of the same chip, for a write that must replace the first, and
-`trace` one with the monitor's trace hooks. CI builds all of them.
+Images of this library on a chip (ESP32, ESP32-S3, ESP32-S31). The ESP32-S3's sets a
+CoreS3's power path up, through its BSP; the others name no board.
+
+- `board_pass` prints its identity at boot and a tick every second, all through this
+  crate's console. At boot it raises the flash to QIO, splits PSRAM and checks it, starts
+  the second core and arms the RTC watchdog. Its console bytes are in its module docs.
+- `radio` hosts or joins a Wi-Fi network, or scans and advertises over BLE.
 
 ```sh
-cd firmware && cargo build --release --features esp32s3 --target xtensa-esp32s3-none-elf
+cargo build --profile firmware -Zbuild-std=core,alloc --example radio \
+  --features identity,console,panic-handler,heap,wifi,ble,esp32s3 --target xtensa-esp32s3-none-elf
 ```
 
 ## Tests
 
 `cargo test --workspace` on the host, for everything that needs no chip or
 board. The harness's tests that need a board are ignored and name the rig they
-need. They run against `firmware/`:
+need. They run against `examples/board_pass`:
 
 ```sh
 ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> \
@@ -165,7 +161,7 @@ ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> 
 ```
 
 `tools/hil-radio.sh <board> <chip> <board> <chip>` is the radio crate's, on two
-boards: `firmware/`'s second image, `radio`, scans and advertises over BLE on
+boards: the example `radio` scans and advertises over BLE on
 each, and each joins the Wi-Fi network the other hosts.
 
 `tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
