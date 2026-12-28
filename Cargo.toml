@@ -66,7 +66,6 @@ rmt = ["dep:embassy-futures", "dep:embassy-time", "dep:esp-hal"]
 # A Wi-Fi network hosted or joined, with an embassy-net stack on it (`radio::wifi`).
 wifi = [
     "dep:embassy-executor",
-    "dep:embassy-futures",
     "dep:embassy-net",
     "dep:embassy-time",
     "dep:esp-hal",

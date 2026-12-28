@@ -117,8 +117,13 @@ impl Rig {
 
     fn finished(&self, dir: &str, out: &Output) -> Run {
         let said = [&out.stdout[..], &out.stderr[..]].map(String::from_utf8_lossy).concat();
+        Run { ok: out.status.success(), said, console: self.console(dir) }
+    }
+
+    /// What the board printed in the last run whose captures went to `dir`.
+    pub fn console(&self, dir: &str) -> String {
         let transcript = fs::read(runlog::latest(&self.out.join(dir), &self.id)).unwrap_or_default();
-        Run { ok: out.status.success(), said, console: String::from_utf8_lossy(&transcript).into_owned() }
+        String::from_utf8_lossy(&transcript).into_owned()
     }
 }
 

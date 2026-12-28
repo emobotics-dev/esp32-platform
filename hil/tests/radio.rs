@@ -52,6 +52,9 @@ impl Radio {
         hosting.kill().expect("the host's capture stops");
         hosting.wait().expect("the host's capture ends");
         joined.passed();
+        // `None`: no secondary channel, so 20 MHz.
+        let hosted = host.rig.console("hosts");
+        assert!(hosted.contains("wifi: access point on channel 6 (None)"), "{hosted}");
     }
 }
 
