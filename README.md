@@ -150,26 +150,26 @@ cargo build --profile firmware -Zbuild-std=core,alloc --example radio \
 
 ## Tests
 
-`cargo test --workspace` on the host, for everything that needs no chip or
-board. The harness's tests that need a board are ignored and name the rig they
-need. They run against `examples/board_pass`:
+`cargo test --workspace` on the host, for everything that needs no chip or board. What
+needs one is ignored:
+
+- `hil/tests/board_pass.rs` builds that example, writes it and puts it through its verbs:
+  the boot's lines, AES, the monitor's report, a flood the harness must refuse, a panic the
+  next boot must report, the second core's stack guard and a wedge and a
+  hang in start-up the watchdog must reset.
+- `hil/tests/radio.rs` runs the other on two boards: BLE on each, and each joins the Wi-Fi
+  network the other hosts.
+- The harness's own, in `hil/src`, need a board running `board_pass`.
 
 ```sh
-ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> \
+ESP32_HIL_RIG=<board> cargo test --release -p esp32-hil --test board_pass -- --ignored
+ESP32_HIL_PAIR=<board>,<board> cargo test --release -p esp32-hil --test radio -- --ignored
+ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=$PWD/work/hil/board_pass-<board>/board_pass.elf \
   ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
   cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
 ```
 
-`tools/hil-radio.sh <board> <chip> <board> <chip>` is the radio crate's, on two
-boards: the example `radio` scans and advertises over BLE on
-each, and each joins the Wi-Fi network the other hosts.
-
-`tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
-one chip: it builds both images, writes and replaces them, checks the boot's
-lines, takes AES's answer and the monitor's report, then a flood the harness
-must refuse, a panic whose breadcrumb the next boot must report and a wedge and a hang in start-up the
-watchdog must reset, and ends with those tests. Its captures land in
-`work/hil/firmware-<board>/`.
+The first two take a board's name from `hil.toml` and leave their captures in `work/hil/`.
 
 ## License
 
