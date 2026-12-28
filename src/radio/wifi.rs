@@ -3,8 +3,9 @@
 //!
 //! [`start`] brings the radio up and spawns the tasks that keep it up: a
 //! station that loses its network joins again, for as long as the program runs,
-//! and says on the console what keeps it from joining. What the network is
-//! called, who may join it and which addresses it carries is the application's.
+//! and says on the console what keeps it from joining. The channel is 20 MHz
+//! wide: at the driver's 40 MHz, a busy band lost a fifth of the frames at their
+//! first attempt, at 20 MHz one in 170. What the network is called, who may join it and which addresses it carries is the application's.
 //!
 //! The application enables embassy-net's protocols (`proto-ipv4`, `dhcpv4`,
 //! `proto-ipv6`, …), which are additive.
@@ -98,15 +99,14 @@ mod window {
 #[cfg(target_os = "none")]
 mod link {
     use embassy_executor::{SpawnError, Spawner};
-    use embassy_futures::select::{Either, select};
     use embassy_net::{Config as IpConfig, Runner, Stack, StackResources};
-    use embassy_time::{Duration, Timer};
+    use embassy_time::{Duration, TimeoutError, Timer, with_timeout};
     use esp_hal::peripherals::WIFI;
     #[cfg(feature = "esp32s31")]
     use esp_radio::wifi::BandMode;
     use esp_radio::wifi::{
-        AuthenticationMethodConfig, Config, ControllerConfig, CountryInfo, Interface, PowerSaveMode, WifiController,
-        WifiError, ap::AccessPointConfig, scan::ScanConfig, sta::StationConfig,
+        AuthenticationMethodConfig, Bandwidth, Config, ConnectionError, ControllerConfig, CountryInfo, Interface,
+        PowerSaveMode, WifiController, WifiError, ap::AccessPointConfig, scan::ScanConfig, sta::StationConfig,
     };
     use log::{debug, info, warn};
 
@@ -114,8 +114,9 @@ mod link {
 
     /// The pause after a failed join. A lost network is joined again at once.
     const REJOIN_BACKOFF: Duration = Duration::from_secs(1);
-    /// How long a join may go unanswered before the station says so.
-    const JOIN_REPORT_AFTER: Duration = Duration::from_secs(10);
+    /// How long a join, its cancellation or a scan may go unanswered: each ends with an
+    /// event the driver's queue can lose.
+    const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
     /// How many networks in range a station that cannot join names.
     const VISIBLE_MAX: usize = 8;
 
@@ -196,6 +197,8 @@ mod link {
         if settings.role == Role::Join {
             tune_station(&mut controller)?;
         }
+        let bandwidths = controller.bandwidths()?.with_2_4(Bandwidth::_20MHz);
+        controller.set_bandwidths(bandwidths)?;
 
         let ip = ip(interface.mac_address());
         let (stack, runner) = embassy_net::new(interface, ip, sockets, seed);
@@ -269,14 +272,13 @@ mod link {
     async fn join(mut controller: WifiController<'static>, stack: Stack<'static>) -> ! {
         let mut failures: u32 = 0;
         loop {
-            match select(controller.connect_async(), Timer::after(JOIN_REPORT_AFTER)).await {
-                Either::First(Ok(info)) => {
+            match connect(&mut controller).await {
+                Ok(()) => {
                     failures = 0;
-                    info!("wifi: joined ({info:?})");
                     wait_until_lost(stack).await;
                     warn!("wifi: left the network, joining again");
                 }
-                Either::First(Err(e)) => {
+                Err(e) => {
                     if is_reported(failures) {
                         warn!("wifi: cannot join ({e:?}), attempt {}", failures.saturating_add(1));
                         report_visible(&mut controller).await;
@@ -284,12 +286,33 @@ mod link {
                     failures = failures.saturating_add(1);
                     Timer::after(REJOIN_BACKOFF).await;
                 }
-                Either::Second(()) => {
-                    warn!("wifi: join neither accepted nor refused after {} s", JOIN_REPORT_AFTER.as_secs());
-                    report_visible(&mut controller).await;
-                }
             }
         }
+    }
+
+    /// Why a join did not end on the network.
+    #[derive(Debug)]
+    enum JoinError {
+        #[allow(dead_code, reason = "read by its `Debug`")]
+        Refused(ConnectionError),
+        /// Cancelled after [`ANSWER_TIMEOUT`].
+        Unanswered,
+    }
+
+    /// One join, always ended: a `connect_async` only dropped leaves the driver
+    /// connecting, and the scan and the next join fail beside it.
+    async fn connect(controller: &mut WifiController<'static>) -> Result<(), JoinError> {
+        match with_timeout(ANSWER_TIMEOUT, controller.connect_async()).await {
+            Ok(Ok(network)) => info!("wifi: joined ({network:?})"),
+            Ok(Err(e)) => return Err(JoinError::Refused(e)),
+            Err(TimeoutError) if controller.is_connected() => info!("wifi: joined, the driver's event was lost"),
+            Err(TimeoutError) => {
+                let cancelled = with_timeout(ANSWER_TIMEOUT, controller.disconnect_async()).await;
+                debug!("wifi: unanswered join cancelled ({cancelled:?})");
+                return Err(JoinError::Unanswered);
+            }
+        }
+        Ok(())
     }
 
     /// Wait for the joined network to go away, by the stack's link level: esp-radio's
@@ -303,7 +326,11 @@ mod link {
     /// Log what the radio hears: this tells a network that is down from one on a
     /// band or channel the radio does not receive.
     async fn report_visible(controller: &mut WifiController<'static>) {
-        match controller.scan_async(&ScanConfig::default().with_max(VISIBLE_MAX)).await {
+        let config = ScanConfig::default().with_max(VISIBLE_MAX);
+        let Ok(scan) = with_timeout(ANSWER_TIMEOUT, controller.scan_async(&config)).await else {
+            return warn!("wifi: scan unanswered");
+        };
+        match scan {
             Ok(networks) if networks.is_empty() => warn!("wifi: no network in range"),
             Ok(networks) => {
                 for n in &networks {
