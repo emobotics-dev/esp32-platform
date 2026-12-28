@@ -3,7 +3,8 @@
 //!
 //! [`start`] brings the radio up and spawns the tasks that keep it up: a
 //! station that loses its network joins again, for as long as the program runs,
-//! and says on the console what keeps it from joining. The channel is 20 MHz
+//! and says on the console what keeps it from joining. Once joined, it says how
+//! strongly it hears the access point. The channel is 20 MHz
 //! wide: at the driver's 40 MHz, a busy band lost a fifth of the frames at their
 //! first attempt, at 20 MHz one in 170. What the network is called, who may join it and which addresses it carries is the application's.
 //!
@@ -311,6 +312,10 @@ mod link {
                 debug!("wifi: unanswered join cancelled ({cancelled:?})");
                 return Err(JoinError::Unanswered);
             }
+        }
+        match controller.rssi() {
+            Ok(dbm) => info!("wifi: access point heard at {dbm} dBm"),
+            Err(e) => warn!("wifi: cannot read the received level ({e:?})"),
         }
         Ok(())
     }
