@@ -26,8 +26,8 @@
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 #![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
-// The console's drain is an embassy task, whose `nightly` macro names its future so.
-#![cfg_attr(all(target_os = "none", feature = "console"), feature(impl_trait_in_assoc_type))]
+// The console's drain and the watchdog's feeding are embassy tasks, whose `nightly` macro names their futures so.
+#![cfg_attr(all(target_os = "none", any(feature = "console", feature = "watchdog")), feature(impl_trait_in_assoc_type))]
 // `mem::PsramSafe`: an auto trait with a negative impl for `Atomic<T>`.
 #![cfg_attr(feature = "psram", feature(auto_traits, negative_impls, generic_atomic))]
 

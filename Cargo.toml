@@ -45,7 +45,7 @@ psram = ["heap"]
 # Work on the second core, on its own executor (`app_core`).
 app-core = ["dep:esp-hal", "dep:esp-rtos", "esp-rtos/embassy", "dep:embassy-executor"]
 # The RTC watchdog, fed by an executor it resets the chip for (`watchdog`).
-watchdog = ["dep:esp-hal", "dep:embassy-time"]
+watchdog = ["dep:esp-hal", "dep:embassy-executor", "embassy-executor/nightly", "dep:embassy-time"]
 # One-block AES-128 on the accelerator (`aes`).
 aes = ["dep:esp-hal"]
 # The ESP32-S31's pixel engine: fills and blends by the PPA and the 2D-DMA (`ppa`).
