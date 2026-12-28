@@ -75,7 +75,7 @@ mod tests {
     /// Captured lines, `crash` or `fine` first.
     #[test]
     fn captured_lines_are_judged_as_marked() {
-        let lines = include_str!("../../fixtures/console-lines.txt").lines().filter(|l| !l.starts_with('#'));
+        let lines = include_str!("../../tests/fixtures/console-lines.txt").lines().filter(|l| !l.starts_with('#'));
         let (mut crashes, mut fine) = (0, 0);
         for line in lines {
             let (verdict, text) = line.split_once('\t').unwrap();

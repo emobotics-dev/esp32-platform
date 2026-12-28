@@ -49,12 +49,17 @@ use esp32_platform::{
 
 #[cfg(feature = "esp32s31")]
 mod compose;
+#[path = "../common/port.rs"]
 mod port;
 
-esp32_platform::app_desc!("platform-fw");
+esp32_platform::app_desc!("board_pass");
 
 /// The line the application prints after its identity: the harness's `--banner`.
-const BANNER: &str = if cfg!(feature = "alt") { "esp32-platform firmware (alt)" } else { "esp32-platform firmware" };
+const BANNER: &str = if option_env!("ESP32_PLATFORM_ALT").is_some() {
+    "esp32-platform firmware (alt)"
+} else {
+    "esp32-platform firmware"
+};
 
 /// Lines `flood` logs: with no yield the drain cannot run, so past the ring's
 /// 4 KiB the console must shed, and mark it.

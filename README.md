@@ -26,22 +26,16 @@ are applications, and take it as a dev-dependency.
 | `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
 | `rmt` | Feature `rmt`: a 1-Wire bus and its DS18B20 thermometers, powered or parasitic; and an SK6812 LED strip. Each takes RMT channels the board assigns |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
+| `radio::wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols |
+| `radio::ble` | Feature `ble`: the controller, sized for the adverts and connections that run beside a scan, and a static random address from the chip's MAC |
 
-## The radio crate
-
-`radio/` is `esp32-platform-radio`, a crate of its own: it needs esp-radio, whose
-version only the esp-hal fork still carries, and an application without a radio
-need not resolve it. The application patches the fork in, as it does for esp-hal.
-
-| Module | What |
-|---|---|
-| `wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols |
-| `ble` | Feature `ble`: the controller, sized for the adverts and connections that run beside a scan, and a static random address from the chip's MAC |
+Without `wifi` and `ble`, neither the radio nor its dependencies are built. With them, the
+application patches in the esp-hal fork, the only source of this esp-radio version.
 
 ## `must_spawn!` and the linker check
 
 `must_spawn!` spawns a task or panics naming it. On Xtensa the build refuses a
-linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`linker-check/`).
+linker that mislinks Espressif's GNU-assembled Wi-Fi blobs (`tests/fixtures/gnu-relocs.s`).
 
 Planned, from the code the board support crates and applications each carry:
 hang detection.
@@ -127,8 +121,8 @@ An application enables `identity` and its chip's feature (`esp32`, `esp32s3` or
 esp-hal comes from, as it already does for esp-hal. Then:
 
 ```rust
-// build.rs, with esp32-platform-build as a build dependency
-esp32_platform_build::emit_identity_env("s3", 8); // features tag, hash digits
+// build.rs, with esp32-platform and its feature `build-mark` as a build dependency
+esp32_platform::build_mark::emit_identity_env("s3", 8); // features tag, hash digits
 
 // main.rs: once per binary, then print the line at boot and on request
 esp32_platform::app_desc!("myapp"); // or app_desc!() for <package>/<binary>
@@ -139,47 +133,43 @@ The build mark is `<prefix>/<features>/<commit><+ if dirty>`, at most 31 bytes;
 a longer one does not compile. An image without this line can still be written,
 with `esp32-hil --write`, but not verified.
 
-## The firmware
+## The examples
 
-`firmware/` is this crate on a chip: one image per chip (ESP32, ESP32-S3,
-ESP32-S31), naming no board. It prints its identity at boot and a tick every
-second, all through this crate's console. At boot it raises the flash to QIO,
-splits PSRAM and checks it, starts the second core and arms the RTC watchdog.
-It takes these console bytes: `v` for the identity again, `m` for the
-monitor's report, `p` to panic, `f` to log more than the console holds, `R` to
-reset itself, `e` for AES's known answer, `w` to wedge its executor until the
-watchdog resets it, `h` for the same in its next start-up, and on the ESP32-S31 `c` for the pixel engine's check. A panic resets it, and the next
-boot reports where it panicked; a flood leaves a loss mark the harness refuses
-a capture for. The `alt` feature builds a
-second image of the same chip, for a write that must replace the first, and
-`trace` one with the monitor's trace hooks. CI builds all of them.
+Images of this library on a chip (ESP32, ESP32-S3, ESP32-S31). The ESP32-S3's sets a
+CoreS3's power path up, through its BSP; the others name no board.
+
+- `board_pass` prints its identity at boot and a tick every second, all through this
+  crate's console. At boot it raises the flash to QIO, splits PSRAM and checks it, starts
+  the second core and arms the RTC watchdog. Its console bytes are in its module docs.
+- `radio` hosts or joins a Wi-Fi network, or scans and advertises over BLE.
 
 ```sh
-cd firmware && cargo build --release --features esp32s3 --target xtensa-esp32s3-none-elf
+cargo build --profile firmware -Zbuild-std=core,alloc --example radio \
+  --features identity,console,panic-handler,heap,wifi,ble,esp32s3 --target xtensa-esp32s3-none-elf
 ```
 
 ## Tests
 
-`cargo test --workspace` on the host, for everything that needs no chip or
-board. The harness's tests that need a board are ignored and name the rig they
-need. They run against `firmware/`:
+`cargo test --workspace` on the host, for everything that needs no chip or board. What
+needs one is ignored:
+
+- `hil/tests/board_pass.rs` builds that example, writes it and puts it through its verbs:
+  the boot's lines, AES, the monitor's report, a flood the harness must refuse, a panic the
+  next boot must report, the second core's stack guard and a wedge and a
+  hang in start-up the watchdog must reset.
+- `hil/tests/radio.rs` runs the other on two boards: BLE on each, and each joins the Wi-Fi
+  network the other hosts.
+- The harness's own, in `hil/src`, need a board running `board_pass`.
 
 ```sh
-ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=<absolute path to the ELF> \
+ESP32_HIL_RIG=<board> cargo test --release -p esp32-hil --test board_pass -- --ignored
+ESP32_HIL_PAIR=<board>,<board> cargo test --release -p esp32-hil --test radio -- --ignored
+ESP32_HIL_BOARD=<MAC|adapter-serial> ESP32_HIL_IMAGE=$PWD/work/hil/board_pass-<board>/board_pass.elf \
   ESP32_HIL_PROBE=v ESP32_HIL_PROBE_REPLY=identity: \
   cargo test --release -p esp32-hil --lib -- --ignored --test-threads=1
 ```
 
-`tools/hil-radio.sh <board> <chip> <board> <chip>` is the radio crate's, on two
-boards: `firmware/`'s second image, `radio`, scans and advertises over BLE on
-each, and each joins the Wi-Fi network the other hosts.
-
-`tools/hil-firmware.sh <board> <board-id> <chip>` is the whole board pass for
-one chip: it builds both images, writes and replaces them, checks the boot's
-lines, takes AES's answer and the monitor's report, then a flood the harness
-must refuse, a panic whose breadcrumb the next boot must report and a wedge and a hang in start-up the
-watchdog must reset, and ends with those tests. Its captures land in
-`work/hil/firmware-<board>/`.
+The first two take a board's name from `hil.toml` and leave their captures in `work/hil/`.
 
 ## License
 

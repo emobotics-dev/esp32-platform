@@ -720,7 +720,7 @@ pub(crate) mod tests {
 ///
 /// Every test here is `#[ignore]`d because it needs **the rig**:
 ///
-/// - a board running this repository's `firmware/`, or any firmware that can
+/// - a board running this repository's `examples/board_pass`, or any firmware that can
 ///   *receive* a byte: that is the precondition;
 /// - `ESP32_HIL_BOARD` set to its **MAC**, or — for a board behind an external
 ///   bridge, whose `by-id` name is not MAC-derived — that full path. Never a
@@ -731,7 +731,7 @@ pub(crate) mod tests {
 /// prove is that pulsing the tty's own control lines restarts the chip.
 ///
 /// The probe byte and the reply it should produce are the caller's: `v` and
-/// `identity:` for `firmware/`. Choose a verb that is observable and
+/// `identity:` for `examples/board_pass`. Choose a verb that is observable and
 /// **inert**; one that starts work or resets the board is not a probe.
 ///
 /// ```sh
@@ -792,7 +792,7 @@ mod ontarget {
                  ESP32_HIL_BOARD=<board-MAC|adapter-serial|/dev/serial/by-id/…> \
                  ESP32_HIL_PROBE=<byte> ESP32_HIL_PROBE_REPLY=<substring> cargo test -- --ignored\n\
                  The board must run firmware that can receive a command byte: this \
-                 repository's `firmware/` answers `v` with its identity."
+                 repository's `examples/board_pass` answers `v` with its identity."
             )
         })
     }
@@ -855,7 +855,7 @@ mod ontarget {
     /// closed the descriptor: [`SerialSource::holder`] cannot answer it,
     /// because it skips our own pid on purpose.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn a_live_port_opens_configured_and_reports_its_path() {
         let _rig = rig();
         let t = tty();
@@ -866,7 +866,7 @@ mod ontarget {
     /// The settings as the kernel reports them on the real adapter, through
     /// `stty`, which reads rather than sets them here.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn stty_really_configured_raw_mode_and_the_read_timeout() {
         let _rig = rig();
         let t = tty();
@@ -910,7 +910,7 @@ mod ontarget {
     /// independent `stty` while our source is alive — if the settings had
     /// lapsed with the configuring descriptor, this is where it shows.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn the_discipline_holds_while_we_own_the_port() {
         let _rig = rig();
         let t = tty();
@@ -930,7 +930,7 @@ mod ontarget {
     /// spin. A non-blocking fd would return instantly and burn the budget
     /// in userspace.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn a_silent_read_blocks_in_the_kernel_and_honours_the_budget() {
         let _rig = rig();
         let mut s = SerialSource::open(&tty(), baud()).expect("open");
@@ -955,7 +955,7 @@ mod ontarget {
     /// The entire argument for this crate being in Rust. Asserted on our own
     /// `/proc/self/fd`, which is the only thing that can see it.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn drop_really_closes_the_descriptor() {
         let _rig = rig();
         let t = tty();
@@ -972,7 +972,7 @@ mod ontarget {
     /// the §8.1 half that refuses rather than reclaims — and the failure it
     /// prevents is a split byte stream, where both readers see holes.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn a_foreign_holder_is_refused_and_named_never_killed() {
         let _rig = rig();
         let t = tty();
@@ -1042,7 +1042,7 @@ mod ontarget {
     /// choosing a verb that starts work is a way to break your own board, not
     /// something an assertion here can catch.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn a_trigger_reaches_the_board_and_it_answers() {
         let _rig = rig();
         let probe = required("ESP32_HIL_PROBE", "the console byte to send");
@@ -1125,7 +1125,7 @@ mod ontarget {
     /// it must succeed immediately — if this were slow or flaky, every
     /// re-enumeration wait built on it would inherit that.
     #[test]
-    #[ignore = "needs the rig: a board running firmware/, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
+    #[ignore = "needs the rig: a board running examples/board_pass, ESP32_HIL_BOARD=<MAC|adapter-serial>"]
     fn openable_succeeds_at_once_on_a_present_board() {
         let _rig = rig();
         let t = tty();

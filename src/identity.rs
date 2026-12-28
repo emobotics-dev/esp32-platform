@@ -9,7 +9,7 @@
 //!
 //! With the `identity` feature and one chip feature an application gets:
 //! - `app_desc!`, invoked once in each binary, which puts the build mark of
-//!   `esp32-platform-build` in the descriptor's `version`;
+//!   `build_mark` in the descriptor's `version`;
 //! - `descriptor`, `version`, `project_name` and `app_elf_sha256`;
 //! - `line` to print, and `log` to log, at boot and whenever asked.
 
@@ -99,7 +99,7 @@ pub fn log() {
 /// `app_desc!()` marks it `<package>/<binary>/<build mark>`, and
 /// `app_desc!("prefix")` marks it `<prefix>/<build mark>` for names that leave
 /// no room. A mark over [`MARK_MAX`] bytes, or a build script that did not call
-/// `esp32_platform_build::emit_identity_env`, is a compile error.
+/// `build_mark::emit_identity_env`, is a compile error.
 #[cfg(feature = "identity")]
 #[macro_export]
 macro_rules! app_desc {

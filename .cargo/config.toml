@@ -1,0 +1,3 @@
+# What an example calls itself when nothing says which commit it is: the board tests do.
+[env]
+ESP32_PLATFORM_BUILD_MARK = "unmarked"

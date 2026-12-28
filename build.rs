@@ -9,6 +9,10 @@ use std::{
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // The examples are firmware images and need esp-hal's linker script.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") && Path::new("examples").is_dir() {
+        println!("cargo:rustc-link-arg-examples=-Tlinkall.x");
+    }
     // Every application links through this crate: check its linker here, once.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("xtensa") {
         linker_check();
@@ -24,7 +28,7 @@ fn main() {
 }
 
 /// Refuse a linker that mislinks Espressif's GNU-assembled Wi-Fi blobs: link
-/// `linker-check/gnu-relocs.o` (the two relocations that broke, see its source) with
+/// `tests/fixtures/gnu-relocs.o` (the two relocations that broke, see its source) with
 /// the linker cargo resolved for this target, and check the jump-table word.
 ///
 /// A wrong word links cleanly and dies on the board: esp-clang's ld.lld wrote
@@ -33,7 +37,7 @@ fn main() {
 /// PATH found first. So this runs again whenever PATH or the linker setting changes.
 fn linker_check() {
     let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR set"));
-    let object = dir.join("linker-check/gnu-relocs.o");
+    let object = dir.join("tests/fixtures/gnu-relocs.o");
     println!("cargo:rerun-if-changed={}", object.display());
     // Cargo sets RUSTC_LINKER itself and does not re-run a build script when only the
     // setting behind it changes: watch the setting, and PATH, which resolves a bare name.

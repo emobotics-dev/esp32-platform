@@ -34,7 +34,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # rustup (stable, nightly with Miri, esp), cargo with espflash and probe-rs, and Miri's
 # sysroot. Owned by uid 1000, the developer, whatever tool adds that user.
 # OpenOCD: the harness's recovery route for an ESP32-S3 that probe-rs cannot reach.
-# esp-llvm: the ld.lld that esp-env.sh names, which links firmware/ for the Xtensa chips.
+# esp-llvm: the ld.lld that esp-env.sh names, which links the examples for the Xtensa chips.
 # Left in esp-dev: the rest of ESP-IDF, and gdb.
 COPY --from=toolchain --chown=1000:1000 /opt/rustup /opt/rustup
 COPY --from=toolchain --chown=1000:1000 /opt/cargo /opt/cargo

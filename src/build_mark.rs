@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The build mark `esp32_platform::app_desc!` puts in an image's descriptor.
+//! The build mark `app_desc!` puts in an image's descriptor.
 //!
-//! Call [`emit_identity_env`] once from the application's `build.rs`:
+//! An application calls [`emit_identity_env`] once from its `build.rs`, with this
+//! crate and its `build-mark` feature among its `[build-dependencies]`:
 //!
 //! ```no_run
-//! fn main() {
-//!     esp32_platform_build::emit_identity_env("s3", 8);
-//! }
+//! esp32_platform::build_mark::emit_identity_env("s3", 8);
 //! ```
 //!
 //! The mark is `<features>/<commit><dirty>`: a tag the caller chooses, the
@@ -15,11 +14,10 @@
 //! changes. The binary's name is joined to it by `app_desc!`, the one place
 //! that knows which binary of a package is being built, and that place also
 //! refuses a mark over the descriptor's 31 bytes.
-#![allow(clippy::needless_doctest_main, reason = "the example is a build script; its main is the subject")]
 
 use vergen_gitcl::{Emitter, Gitcl};
 
-/// What `esp32_platform::app_desc!` reads.
+/// What `app_desc!` reads.
 pub const BUILD_MARK_ENV: &str = "ESP32_PLATFORM_BUILD_MARK";
 
 /// The narrowest abbreviation produced: the floor `git rev-parse --short` keeps.
