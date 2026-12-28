@@ -55,7 +55,16 @@ impl Radio {
         // `None`: no secondary channel, so 20 MHz.
         let hosted = host.rig.console("hosts");
         assert!(hosted.contains("wifi: access point on channel 6 (None)"), "{hosted}");
+        let joined = self.rig.console("joins");
+        let level = received_dbm(&joined);
+        assert!(level.is_some_and(|dbm| (-90..0).contains(&dbm)), "{level:?}\n{joined}");
     }
+}
+
+/// The level the station printed after its join. 0 is the driver's answer without a network.
+fn received_dbm(console: &str) -> Option<i32> {
+    let (_, rest) = console.split_once("wifi: access point heard at ")?;
+    rest.split_once(" dBm")?.0.parse().ok()
 }
 
 #[test]
