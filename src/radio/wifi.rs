@@ -22,9 +22,41 @@ pub use window::{log_tx_report, start_tx_window};
 /// about one a minute.
 const STILL_NOT_JOINED_EVERY: u32 = 60;
 
-/// Whether failed join number `failures` (0 for the first in a row) is a warning.
-const fn is_reported(failures: u32) -> bool {
-    failures.is_multiple_of(STILL_NOT_JOINED_EVERY)
+/// Why a join failed, as far as it decides what to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The access point turned the login away. It does so while it clears one that this
+    /// board, reset without signing off, had before.
+    LoginRefused,
+    Other,
+}
+
+/// What a station does after a failed join.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    JoinAtOnce,
+    WarnAndPause,
+    Pause,
+}
+
+/// The failed joins since the station last had its network.
+#[derive(Debug, Default)]
+struct Failures {
+    count: u32,
+    old_login_cleared: bool,
+}
+
+impl Failures {
+    /// Take one more failure. The first refused login is no failure yet, a second is.
+    fn add(&mut self, cause: Cause) -> Next {
+        if cause == Cause::LoginRefused && !self.old_login_cleared {
+            self.old_login_cleared = true;
+            return Next::JoinAtOnce;
+        }
+        let warn = self.count.is_multiple_of(STILL_NOT_JOINED_EVERY);
+        self.count = self.count.saturating_add(1);
+        if warn { Next::WarnAndPause } else { Next::Pause }
+    }
 }
 
 /// `random` as a BSSID: locally administered and unicast.
@@ -106,12 +138,15 @@ mod link {
     #[cfg(feature = "esp32s31")]
     use esp_radio::wifi::BandMode;
     use esp_radio::wifi::{
-        AuthenticationMethodConfig, Bandwidth, Config, ConnectionError, ControllerConfig, CountryInfo, Interface,
-        PowerSaveMode, WifiController, WifiError, ap::AccessPointConfig, scan::ScanConfig, sta::StationConfig,
+        AuthenticationMethodConfig, Bandwidth, Config, ConnectionError, ControllerConfig, CountryInfo,
+        DisconnectReason, Interface, PowerSaveMode, WifiController, WifiError,
+        ap::AccessPointConfig,
+        scan::ScanConfig,
+        sta::{DisconnectedInfo, StationConfig},
     };
     use log::{debug, info, warn};
 
-    use super::{fresh_bssid, is_reported};
+    use super::{Cause, Failures, Next, fresh_bssid};
 
     /// The pause after a failed join. A lost network is joined again at once.
     const REJOIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -271,22 +306,22 @@ mod link {
     /// Join the network and stay joined.
     #[embassy_executor::task]
     async fn join(mut controller: WifiController<'static>, stack: Stack<'static>) -> ! {
-        let mut failures: u32 = 0;
+        let mut failures = Failures::default();
         loop {
-            match connect(&mut controller).await {
-                Ok(()) => {
-                    failures = 0;
-                    wait_until_lost(stack).await;
-                    warn!("wifi: left the network, joining again");
-                }
-                Err(e) => {
-                    if is_reported(failures) {
-                        warn!("wifi: cannot join ({e:?}), attempt {}", failures.saturating_add(1));
-                        report_visible(&mut controller).await;
-                    }
-                    failures = failures.saturating_add(1);
+            let Err(e) = connect(&mut controller).await else {
+                failures = Failures::default();
+                wait_until_lost(stack).await;
+                warn!("wifi: left the network, joining again");
+                continue;
+            };
+            match failures.add(e.cause()) {
+                Next::JoinAtOnce => info!("wifi: login refused ({e:?}), joining again at once"),
+                Next::WarnAndPause => {
+                    warn!("wifi: cannot join ({e:?}), attempt {}", failures.count);
+                    report_visible(&mut controller).await;
                     Timer::after(REJOIN_BACKOFF).await;
                 }
+                Next::Pause => Timer::after(REJOIN_BACKOFF).await,
             }
         }
     }
@@ -294,10 +329,21 @@ mod link {
     /// Why a join did not end on the network.
     #[derive(Debug)]
     enum JoinError {
-        #[allow(dead_code, reason = "read by its `Debug`")]
         Refused(ConnectionError),
         /// Cancelled after [`ANSWER_TIMEOUT`].
         Unanswered,
+    }
+
+    impl JoinError {
+        const fn cause(&self) -> Cause {
+            match self {
+                Self::Refused(ConnectionError::Failed(DisconnectedInfo {
+                    reason: DisconnectReason::AuthenticationFailed | DisconnectReason::AuthenticationExpired,
+                    ..
+                })) => Cause::LoginRefused,
+                Self::Refused(_) | Self::Unanswered => Cause::Other,
+            }
+        }
     }
 
     /// One join, always ended: a `connect_async` only dropped leaves the driver
@@ -350,7 +396,7 @@ mod link {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, TxReport, fresh_bssid, is_reported};
+    use super::{Cause, Duration, Failures, Next, TxReport, fresh_bssid};
 
     #[test]
     fn a_fresh_bssid_is_locally_administered_unicast_and_keeps_the_rest() {
@@ -364,8 +410,26 @@ mod tests {
 
     #[test]
     fn a_station_that_never_joins_keeps_saying_so() {
-        let reported: Vec<u32> = (0..200).filter(|&n| is_reported(n)).collect();
-        assert_eq!(reported, [0, 60, 120, 180]);
+        let mut failures = Failures::default();
+        let warned: Vec<u32> = (0..200).filter(|_| failures.add(Cause::Other) == Next::WarnAndPause).collect();
+        assert_eq!(warned, [0, 60, 120, 180]);
+    }
+
+    #[test]
+    fn a_refused_login_is_tried_again_at_once_and_warned_of_the_second_time() {
+        let mut failures = Failures::default();
+        assert_eq!(failures.add(Cause::LoginRefused), Next::JoinAtOnce);
+        assert_eq!(failures.add(Cause::LoginRefused), Next::WarnAndPause);
+        assert_eq!(failures.count, 1);
+        assert_eq!(failures.add(Cause::LoginRefused), Next::Pause);
+    }
+
+    #[test]
+    fn a_refused_login_after_other_failures_is_tried_again_at_once_too() {
+        let mut failures = Failures::default();
+        assert_eq!(failures.add(Cause::Other), Next::WarnAndPause);
+        assert_eq!(failures.add(Cause::LoginRefused), Next::JoinAtOnce);
+        assert_eq!(failures.add(Cause::LoginRefused), Next::Pause);
     }
 
     #[test]
