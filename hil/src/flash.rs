@@ -387,7 +387,8 @@ fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), Stri
 
 fn write_espflash(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), String> {
     let mut cmd = Command::new("espflash");
-    cmd.args(["flash", "--chip", &cfg.chip, "--port", port, "--non-interactive"]);
+    // Stays in its loader: espflash's own reset is a start nobody reads, cut short by `write`'s.
+    cmd.args(["flash", "--chip", &cfg.chip, "--port", port, "--non-interactive", "--after", "no-reset"]);
     if let Some(t) = &cfg.partition_table {
         cmd.arg("--partition-table").arg(t);
     }
@@ -560,11 +561,8 @@ pub fn write(l: &mut Listener<DrainedSource>, board: &Board, cfg: &FlashConfig, 
             || SerialSource::openable(&b.port),
         )?;
         flash_image(&cfg, &b.port, &e)?;
-        // Re-attach WITHOUT resetting. espflash resets the board itself after a
-        // write, but that reset happens while nobody holds the port — and the
-        // USB-Serial-JTAG discards output with no host attached, so the boot
-        // this produces is unobservable. Take the port back first, then reset
-        // deliberately below with the listener attached.
+        // Take the port back first, then reset below with the listener attached:
+        // the image's first start is the one that is read.
         //
         // Opening for real IS the probe. A poll on `SerialSource::openable`
         // here would open and immediately close, and on Linux `cdc_acm` a close

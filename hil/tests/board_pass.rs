@@ -23,6 +23,8 @@ const CRUMB: &str = "[bc] previous panic";
 struct Board {
     rig: Rig,
     image: PathBuf,
+    /// The write of the other image, without a reset before it.
+    write: Run,
     /// The first boot of `image`, up to its first tick.
     boot: Run,
 }
@@ -45,10 +47,10 @@ impl Board {
         let rig = Rig::named(&required("ESP32_HIL_RIG", "the hil.toml name of the board to test"), "board_pass");
         let (alt, image) = (rig.build("board_pass", true), rig.build("board_pass", false));
         // Another image first, so that the one under test is really written.
-        rig.hil("write", &["--write", path(&alt), "--await-boot", "firmware (alt)"]).passed();
+        let write = rig.hil("write", &["--write", path(&alt), "--await-boot", "firmware (alt)"]).passed();
         let boot =
             rig.hil("ensure", &["--ensure-image", path(&image), "--banner", BANNER, "--await-boot", TICK]).passed();
-        Self { rig, image, boot }
+        Self { rig, image, write, boot }
     }
 
     fn is(&self, chip: &str) -> bool {
@@ -99,6 +101,14 @@ fn the_boot_brings_every_part_up() {
     for line in want {
         assert!(b.boot.printed(line), "no {line:?} in:\n{}", b.boot.console);
     }
+}
+
+/// A second start would hide what went wrong in the first.
+#[test]
+#[ignore = "needs a board: ESP32_HIL_RIG"]
+fn a_written_image_starts_once() {
+    let (b, _turn) = board();
+    assert_eq!(b.write.console.matches("rst:0x").count(), 1, "{}", b.write.console);
 }
 
 #[test]
