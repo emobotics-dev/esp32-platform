@@ -98,6 +98,8 @@ const RECLAIMED_BYTES: usize = if cfg!(feature = "esp32s31") { 8 * 1024 } else {
 const PSRAM_PRIVATE: usize = 64 * 1024;
 /// What the PSRAM check writes and reads back, in each half.
 const PSRAM_PROBE: usize = 4096;
+/// What a constant placed in PSRAM is made of.
+const PLACED: u8 = 0xa5;
 
 /// The pattern byte for `i`: not a constant, so a stuck line shows.
 fn pattern(i: usize) -> u8 {
@@ -112,7 +114,7 @@ fn psram_check(psram: esp_hal::peripherals::PSRAM<'static>) -> bool {
     for (i, b) in split.private[..PSRAM_PROBE].iter_mut().enumerate() {
         b.write(pattern(i));
     }
-    let mut global = esp32_platform::mem::psram_buffer(PSRAM_PROBE);
+    let mut global = split.heap.buffer(PSRAM_PROBE);
     for (i, b) in global.iter_mut().enumerate() {
         *b = pattern(i);
     }
@@ -120,7 +122,10 @@ fn psram_check(psram: esp_hal::peripherals::PSRAM<'static>) -> bool {
     let private_ok =
         split.private[..PSRAM_PROBE].iter().enumerate().all(|(i, b)| unsafe { b.assume_init() } == pattern(i));
     let global_ok = global.iter().enumerate().all(|(i, &b)| b == pattern(i));
-    private_ok && global_ok && esp32_platform::mem::external_free() > 0
+    let placed = esp32_platform::psram_static!(split.heap, [u8; PSRAM_PROBE] = [PLACED; PSRAM_PROBE]);
+    let placed_ok =
+        placed.as_ptr_range().start >= split.private.as_ptr_range().end.cast() && placed.iter().all(|&b| b == PLACED);
+    private_ok && global_ok && placed_ok && esp32_platform::mem::external_free() > 0
 }
 
 /// FIPS-197, appendix C.1: AES-128.
