@@ -95,7 +95,8 @@ pub struct Wpa2Key([u8; Self::DIGITS]);
 impl Wpa2Key {
     pub const DIGITS: usize = 64;
 
-    /// The key in a file a build script staged; `None` if the file is empty.
+    /// The key in the file a build script staged, which
+    /// [`staged_wifi_key!`](crate::staged_wifi_key) names; `None` if it had no passphrase.
     #[must_use]
     pub const fn staged(file: &[u8]) -> Option<Self> {
         match file.first_chunk() {

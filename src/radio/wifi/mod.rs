@@ -10,11 +10,26 @@
 //!
 //! The application enables embassy-net's protocols (`proto-ipv4`, `dhcpv4`,
 //! `proto-ipv6`, …), which are additive.
+//!
+//! Without the feature `wifi`, a build script has what describes a network, and its key.
 
+#[cfg(any(test, all(feature = "wifi-key", not(target_os = "none"))))]
+pub mod key;
+#[cfg(any(test, feature = "wifi"))]
 mod link;
 mod network;
 
+#[cfg(any(test, feature = "wifi"))]
 pub use link::TxReport;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "wifi"))]
 pub use link::{Error, Role, Settings, log_tx_report, start, start_tx_window};
 pub use network::{Channel, Country, Ssid, Wpa2Key};
+
+/// The WPA2 key the calling crate's build script staged (`radio::wifi::key::stage`): an
+/// `Option<Wpa2Key>`, `None` if the image was built without a passphrase.
+#[macro_export]
+macro_rules! staged_wifi_key {
+    () => {
+        $crate::radio::wifi::Wpa2Key::staged(::core::include_bytes!(::core::env!("ESP32_PLATFORM_WIFI_KEY")))
+    };
+}
