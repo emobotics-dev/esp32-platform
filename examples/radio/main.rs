@@ -24,7 +24,7 @@ use esp32_platform::{
     console, identity,
     radio::{
         ble::{self, Activity},
-        wifi::{self, Role, Settings},
+        wifi::{self, Channel, Country, Role, Settings, Ssid},
     },
 };
 use static_cell::StaticCell;
@@ -44,8 +44,8 @@ const RECLAIMED_BYTES: usize = if cfg!(feature = "esp32s31") {
     32 * 1024
 };
 
-const SSID: &str = "esp32-platform-radio";
-const CHANNEL: u8 = 6;
+const SSID: Ssid<'static> = Ssid::try_new("esp32-platform-radio").expect("at most 32 bytes");
+const CHANNEL: Channel = Channel::try_new(6).expect("a 2.4 GHz channel");
 /// The lowest transmit ceiling: the boards are on one bench.
 const TX_POWER_QUARTER_DBM: i8 = 8;
 const ECHO_PORT: u16 = 7;
@@ -140,11 +140,11 @@ async fn run_wifi(spawner: Spawner, wifi: esp_hal::peripherals::WIFI<'static>, r
         role,
         ssid: SSID,
         auth: AuthenticationMethodConfig::Open,
-        channel: CHANNEL,
-        country: *b"01",
+        country: Country::WORLD,
         max_tx_power: Some(TX_POWER_QUARTER_DBM),
     };
-    let stack = match wifi::start(spawner, wifi, &settings, SOCKETS.init(StackResources::new()), seed, link_local) {
+    let sockets = SOCKETS.init(StackResources::new());
+    let stack = match wifi::start(spawner, wifi, &settings, sockets, seed, link_local) {
         Ok(stack) => stack,
         Err(e) => return log::error!("wifi: {e:?}"),
     };
@@ -153,7 +153,7 @@ async fn run_wifi(spawner: Spawner, wifi: esp_hal::peripherals::WIFI<'static>, r
     log::info!("wifi: link up");
     match role {
         Role::Host { .. } => answer_echoes(stack).await,
-        Role::Join => ask_echoes(stack).await,
+        Role::Join { .. } => ask_echoes(stack).await,
     }
 }
 
@@ -264,9 +264,9 @@ async fn main(spawner: Spawner) -> ! {
         b'h' => {
             let mut bssid_seed = [0; 6];
             Rng::new().read(&mut bssid_seed);
-            run_wifi(spawner, p.WIFI, Role::Host { bssid_seed }).await;
+            run_wifi(spawner, p.WIFI, Role::Host { bssid_seed, channel: CHANNEL }).await;
         }
-        b'j' => run_wifi(spawner, p.WIFI, Role::Join).await,
+        b'j' => run_wifi(spawner, p.WIFI, Role::Join { channel: Some(CHANNEL) }).await,
         _ => run_ble(p.BT).await,
     }
     core::future::pending().await
