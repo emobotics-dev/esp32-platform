@@ -75,6 +75,8 @@ wifi = [
     "esp-radio/wifi",
     "esp-rtos/esp-radio",
 ]
+# An IP configuration of the IPv6 link-local address alone (`radio::wifi::link_local_only`).
+wifi-ipv6 = ["wifi", "embassy-net/proto-ipv6"]
 # For an application's build script: a network's WPA2 key (`radio::wifi::key`).
 wifi-key = ["dep:hmac", "dep:sha1"]
 # The BLE controller, for a host such as trouble (`radio::ble`).
@@ -153,7 +155,7 @@ required-features = ["identity", "monitor", "console", "panic-handler", "flash",
 
 [[example]]
 name = "radio"
-required-features = ["identity", "console", "panic-handler", "heap", "wifi", "ble"]
+required-features = ["identity", "console", "panic-handler", "heap", "wifi-ipv6", "ble"]
 
 # The examples' release build.
 [profile.firmware]

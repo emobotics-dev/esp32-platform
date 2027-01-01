@@ -13,12 +13,16 @@
 //!
 //! Without the feature `wifi`, a build script has what describes a network, and its key.
 
+mod address;
 #[cfg(any(test, all(feature = "wifi-key", not(target_os = "none"))))]
 pub mod key;
 #[cfg(any(test, feature = "wifi"))]
 mod link;
 mod network;
 
+pub use address::link_local;
+#[cfg(all(target_os = "none", feature = "wifi-ipv6"))]
+pub use address::link_local_only;
 #[cfg(any(test, feature = "wifi"))]
 pub use link::TxReport;
 #[cfg(all(target_os = "none", feature = "wifi"))]

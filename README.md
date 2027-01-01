@@ -26,7 +26,7 @@ are applications, and take it as a dev-dependency.
 | `ppa` | Feature `ppa`, ESP32-S31: the pixel engine's fills and blends in RGB565, queued and waited for; `ppa-lvgl` puts it behind LVGL's PPA draw unit. [What the silicon does](docs/ppa.md) |
 | `rmt` | Feature `rmt`: a 1-Wire bus and its DS18B20 thermometers, powered or parasitic; and an SK6812 LED strip. Each takes RMT channels the board assigns |
 | `aes` | Feature `aes`: one-block AES-128 on the accelerator |
-| `radio::wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. Each join prints the level the access point is heard at. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols |
+| `radio::wifi` | Feature `wifi`: a network hosted or joined on a fixed channel and country, and an embassy-net stack on it. A station that loses its network joins again and reports what keeps it out. Each join prints the level the access point is heard at. How long the driver held the stack's frames, as one line. The application names the network, its passphrase and its addresses, and enables embassy-net's protocols; `wifi-ipv6` adds the configuration with the IPv6 link-local address alone |
 | `radio::wifi::key` | Feature `wifi-key`, for a build script: the network's WPA2 key, so that the radio does not derive it from the passphrase at every start. `staged_wifi_key!` reads it |
 | `radio::ble` | Feature `ble`: the controller, sized for the adverts and connections that run beside a scan, and a static random address from the chip's MAC |
 
@@ -146,7 +146,7 @@ CoreS3's power path up, through its BSP; the others name no board.
 
 ```sh
 cargo build --profile firmware -Zbuild-std=core,alloc --example radio \
-  --features identity,console,panic-handler,heap,wifi,ble,esp32s3 --target xtensa-esp32s3-none-elf
+  --features identity,console,panic-handler,heap,wifi-ipv6,ble,esp32s3 --target xtensa-esp32s3-none-elf
 ```
 
 ## Tests

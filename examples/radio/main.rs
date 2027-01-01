@@ -13,7 +13,7 @@
 
 use embassy_executor::Spawner;
 use embassy_net::{
-    Config, Ipv6Address, Ipv6Cidr, Stack, StackResources, StaticConfigV6,
+    Ipv6Address, Stack, StackResources,
     udp::{PacketMetadata, UdpSocket},
 };
 use embassy_time::{Duration, with_timeout};
@@ -54,17 +54,6 @@ const ECHOES: u32 = 20;
 const ECHO_TIMEOUT: Duration = Duration::from_secs(1);
 /// Adverts the scan must hear.
 const ADVERTS: u32 = 5;
-
-/// Link-local, from the MAC (RFC 4291, appendix A).
-fn link_local(mac: [u8; 6]) -> Config {
-    let [a, b, c, d, e, f] = mac;
-    let address = Ipv6Address::from([0xfe, 0x80, 0, 0, 0, 0, 0, 0, a ^ 2, b, c, 0xff, 0xfe, d, e, f]);
-    Config::ipv6_static(StaticConfigV6 {
-        address: Ipv6Cidr::new(address, 64),
-        gateway: None,
-        dns_servers: heapless::Vec::new(),
-    })
-}
 
 /// A datagram's worth of socket buffers.
 struct Buffers {
@@ -144,7 +133,7 @@ async fn run_wifi(spawner: Spawner, wifi: esp_hal::peripherals::WIFI<'static>, r
         max_tx_power: Some(TX_POWER_QUARTER_DBM),
     };
     let sockets = SOCKETS.init(StackResources::new());
-    let stack = match wifi::start(spawner, wifi, &settings, sockets, seed, link_local) {
+    let stack = match wifi::start(spawner, wifi, &settings, sockets, seed, wifi::link_local_only) {
         Ok(stack) => stack,
         Err(e) => return log::error!("wifi: {e:?}"),
     };
