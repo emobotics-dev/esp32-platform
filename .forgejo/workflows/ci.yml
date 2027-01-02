@@ -27,8 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --locked --all-targets --features esp32-platform/build-mark -- -D warnings
-      - run: cargo test --workspace --locked --features esp32-platform/build-mark
+      - run: cargo clippy --workspace --locked --all-targets --features esp32-platform/build-mark,esp32-platform/wifi-key -- -D warnings
+      - run: cargo test --workspace --locked --features esp32-platform/build-mark,esp32-platform/wifi-key
 
   targets:
     name: Lint (${{ matrix.target }})
@@ -40,14 +40,18 @@ jobs:
           - { chip: esp32, target: xtensa-esp32-none-elf }
           - { chip: esp32s3, target: xtensa-esp32s3-none-elf }
           - { chip: esp32s31, target: riscv32imafc-unknown-none-elf, only: ",ppa,ppa-lvgl" }
+    env:
+      FEATURES: identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,heap,app-core,watchdog,aes,rmt,wifi-ipv6,ble,embassy-net/udp,${{ matrix.chip }}${{ matrix.only }}
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy -Zbuild-std=core,alloc --locked --release --target ${{ matrix.target }} -- -D warnings
       # A dependency's lints are not reported, so the examples' build does not lint this.
       # `embassy-net/…`: an application picks its protocols, and the stack does not build without one.
-      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,psram,app-core,watchdog,aes,rmt,wifi,ble,embassy-net/proto-ipv6,embassy-net/udp,${{ matrix.chip }}${{ matrix.only }} --target ${{ matrix.target }} -- -D warnings
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features $FEATURES,psram --target ${{ matrix.target }} -- -D warnings
+      # An application may leave PSRAM alone.
+      - run: cargo clippy -Zbuild-std=core,alloc --locked --release --features $FEATURES --target ${{ matrix.target }} -- -D warnings
       # The host's rustdoc does not see what exists on a chip only.
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc -Zbuild-std=core,alloc --locked --release --no-deps --features identity,monitor,exec-trace,rtos-trace,console,panic-handler,flash,psram,app-core,watchdog,aes,rmt,wifi,ble,embassy-net/proto-ipv6,embassy-net/udp,${{ matrix.chip }}${{ matrix.only }} --target ${{ matrix.target }}
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc -Zbuild-std=core,alloc --locked --release --no-deps --features $FEATURES,psram --target ${{ matrix.target }}
 
   examples:
     name: Examples (${{ matrix.chip }})
@@ -62,7 +66,7 @@ jobs:
     env:
       BUILD: -Zbuild-std=core,alloc --profile firmware --locked --target ${{ matrix.target }}
       BOARD_PASS: identity,monitor,console,panic-handler,flash,psram,app-core,watchdog,aes,${{ matrix.chip }}${{ matrix.only }}
-      RADIO: identity,console,panic-handler,heap,wifi,ble,${{ matrix.chip }}
+      RADIO: identity,console,panic-handler,heap,wifi-ipv6,ble,${{ matrix.chip }}
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy $BUILD --example board_pass --features $BOARD_PASS -- -D warnings

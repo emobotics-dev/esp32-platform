@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A Wi-Fi network hosted or joined, and an IP stack on it.
-//!
-//! [`start`] brings the radio up and spawns the tasks that keep it up: a
-//! station that loses its network joins again, for as long as the program runs,
-//! and says on the console what keeps it from joining. Once joined, it says how
-//! strongly it hears the access point. The channel is 20 MHz
-//! wide: at the driver's 40 MHz, a busy band lost a fifth of the frames at their
-//! first attempt, at 20 MHz one in 170. What the network is called, who may join it and which addresses it carries is the application's.
-//!
-//! The application enables embassy-net's protocols (`proto-ipv4`, `dhcpv4`,
-//! `proto-ipv6`, …), which are additive.
+//! The radio's bring-up, the tasks that keep the network, and the driver's transmit report.
 
 use core::{fmt, time::Duration};
 
 #[cfg(target_os = "none")]
-pub use link::{Error, Role, Settings, start};
+pub use chip::{Error, Role, Settings, start};
 #[cfg(target_os = "none")]
 pub use window::{log_tx_report, start_tx_window};
 
@@ -130,7 +120,7 @@ mod window {
 
 /// The radio's bring-up and the tasks that own it.
 #[cfg(target_os = "none")]
-mod link {
+mod chip {
     use embassy_executor::{SpawnError, Spawner};
     use embassy_net::{Config as IpConfig, Runner, Stack, StackResources};
     use embassy_time::{Duration, TimeoutError, Timer, with_timeout};
@@ -146,7 +136,10 @@ mod link {
     };
     use log::{debug, info, warn};
 
-    use super::{Cause, Failures, Next, fresh_bssid};
+    use super::{
+        super::{Channel, Country, Ssid, Wpa2Key},
+        Cause, Failures, Next, fresh_bssid,
+    };
 
     /// The pause after a failed join. A lost network is joined again at once.
     const REJOIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -159,25 +152,38 @@ mod link {
     /// What the radio does with the network.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Role {
-        /// Be its access point, under a BSSID made of these random bytes.
-        Host { bssid_seed: [u8; 6] },
-        /// Join it as a station.
-        Join,
+        /// Be its access point on `channel`, under a BSSID made of these random bytes.
+        Host { bssid_seed: [u8; 6], channel: Channel },
+        /// Join it as a station, on `channel` or wherever a scan finds it. A network on
+        /// channel 14 is not found again without it: that channel answers no probe.
+        Join { channel: Option<Channel> },
+    }
+
+    impl Role {
+        const fn channel(self) -> Option<Channel> {
+            match self {
+                Self::Host { channel, .. } => Some(channel),
+                Self::Join { channel } => channel,
+            }
+        }
+    }
+
+    impl TryFrom<&Wpa2Key> for AuthenticationMethodConfig {
+        type Error = WifiError;
+
+        fn try_from(key: &Wpa2Key) -> Result<Self, WifiError> {
+            Ok(Self::Wpa2Personal(key.digits().as_slice().try_into()?))
+        }
     }
 
     /// The network, and how the radio takes part in it.
     #[derive(Debug, Clone)]
     pub struct Settings<'a> {
         pub role: Role,
-        /// At most 32 bytes.
-        pub ssid: &'a str,
+        pub ssid: Ssid<'a>,
         pub auth: AuthenticationMethodConfig,
-        /// The 2.4 GHz channel. A station that does not know it passes 0 and scans, but
-        /// does not find a network on channel 14 again: that channel answers no probe.
-        pub channel: u8,
-        /// The country whose band plan applies, `01` for the channels allowed
-        /// everywhere (1 to 11). Never taken from a beacon.
-        pub country: [u8; 2],
+        /// The country whose band plan applies. Never taken from a beacon.
+        pub country: Country,
         /// The transmit ceiling in quarter dBm, or the driver's own.
         pub max_tx_power: Option<i8>,
     }
@@ -185,8 +191,9 @@ mod link {
     /// Why the radio did not come up.
     #[derive(Debug)]
     pub enum Error {
-        /// The SSID is longer than 32 bytes.
-        Ssid,
+        /// The country's band plan has no such channel. The driver would take it without an
+        /// error, and use another.
+        ChannelForbidden { channel: Channel, country: Country },
         /// The radio refused its configuration.
         Radio(WifiError),
         /// One of this module's tasks is already running.
@@ -223,14 +230,18 @@ mod link {
         seed: u64,
         ip: impl FnOnce([u8; 6]) -> IpConfig,
     ) -> Result<Stack<'static>, Error> {
+        let country = settings.country;
+        if let Some(channel) = settings.role.channel().filter(|channel| !country.allows(*channel)) {
+            return Err(Error::ChannelForbidden { channel, country });
+        }
         let (config, interface) = network(settings)?;
-        let country = CountryInfo::from(settings.country).with_ieee80211d_enabled(false);
+        let country = CountryInfo::from(country.code()).with_ieee80211d_enabled(false);
         let mut controller =
             WifiController::new(wifi, buffers().with_country_info(country).with_initial_config(config))?;
         if let Some(quarter_dbm) = settings.max_tx_power {
             controller.set_max_tx_power(quarter_dbm)?;
         }
-        if settings.role == Role::Join {
+        if let Role::Join { .. } = settings.role {
             tune_station(&mut controller)?;
         }
         let bandwidths = controller.bandwidths()?.with_2_4(Bandwidth::_20MHz);
@@ -239,25 +250,27 @@ mod link {
         let ip = ip(interface.mac_address());
         let (stack, runner) = embassy_net::new(interface, ip, sockets, seed);
         spawner.spawn(run_stack(runner)?);
-        debug!("wifi: {:?} '{}' on channel {}", settings.role, settings.ssid, settings.channel);
+        debug!("wifi: {:?} '{}'", settings.role, settings.ssid.as_str());
         match settings.role {
             Role::Host { .. } => spawner.spawn(host(controller)?),
-            Role::Join => spawner.spawn(join(controller, stack)?),
+            Role::Join { .. } => spawner.spawn(join(controller, stack)?),
         }
         Ok(stack)
     }
 
     /// The driver's configuration of the network, and the interface it appears on.
     fn network(s: &Settings<'_>) -> Result<(Config, Interface), Error> {
-        let ssid = s.ssid.try_into().map_err(|_| Error::Ssid)?;
+        let ssid = s.ssid.as_str().try_into()?;
         Ok(match s.role {
-            Role::Host { bssid_seed } => {
+            Role::Host { bssid_seed, channel } => {
                 let bssid = fresh_bssid(bssid_seed);
-                let ap = AccessPointConfig::default().with_ssid(ssid).with_channel(s.channel);
+                let ap = AccessPointConfig::default().with_ssid(ssid).with_channel(channel.number());
                 (Config::AccessPoint(ap.with_authentication(s.auth).with_bssid(bssid)), Interface::access_point())
             }
-            Role::Join => {
-                let station = StationConfig::default().with_ssid(ssid).with_channel(s.channel);
+            Role::Join { channel } => {
+                // 0 is the driver's word for a scan.
+                let channel = channel.map_or(0, Channel::number);
+                let station = StationConfig::default().with_ssid(ssid).with_channel(channel);
                 (Config::Station(station.with_authentication(s.auth)), Interface::station())
             }
         })

@@ -6,5 +6,5 @@
 
 #[cfg(any(test, feature = "ble"))]
 pub mod ble;
-#[cfg(any(test, feature = "wifi"))]
+#[cfg(any(test, feature = "wifi", feature = "wifi-key"))]
 pub mod wifi;

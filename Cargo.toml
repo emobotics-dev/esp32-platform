@@ -75,6 +75,10 @@ wifi = [
     "esp-radio/wifi",
     "esp-rtos/esp-radio",
 ]
+# An IP configuration of the IPv6 link-local address alone (`radio::wifi::link_local_only`).
+wifi-ipv6 = ["wifi", "embassy-net/proto-ipv6"]
+# For an application's build script: a network's WPA2 key (`radio::wifi::key`).
+wifi-key = ["dep:hmac", "dep:sha1"]
 # The BLE controller, for a host such as trouble (`radio::ble`).
 ble = ["dep:esp-hal", "dep:esp-radio", "dep:esp-rtos", "esp-radio/ble", "esp-rtos/esp-radio"]
 esp32 = ["esp-bootloader-esp-idf?/esp32", "esp-alloc?/esp32", "esp-rtos?/esp32", "esp-hal?/esp32", "esp-radio?/esp32", "esp-sync?/esp32"]
@@ -118,9 +122,14 @@ rtos-trace = { version = "0.2.1", optional = true }
 # hand-rolled reader gets wrong for any crate below the repository root.
 [target.'cfg(not(target_os = "none"))'.dependencies]
 vergen-gitcl = { version = "10.1.0", optional = true, features = ["emit_and_set"] }
+# `radio::wifi::key`: PBKDF2 over them.
+hmac = { version = "0.13", optional = true }
+sha1 = { version = "0.11", optional = true }
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 critical-section = { version = "1.2", features = ["std"] }
+hmac = "0.13"
+sha1 = "0.11"
 
 # The examples: this library on a chip.
 [target.'cfg(target_os = "none")'.dev-dependencies]
@@ -146,7 +155,7 @@ required-features = ["identity", "monitor", "console", "panic-handler", "flash",
 
 [[example]]
 name = "radio"
-required-features = ["identity", "console", "panic-handler", "heap", "wifi", "ble"]
+required-features = ["identity", "console", "panic-handler", "heap", "wifi-ipv6", "ble"]
 
 # The examples' release build.
 [profile.firmware]

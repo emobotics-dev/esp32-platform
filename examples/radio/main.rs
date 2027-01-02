@@ -13,7 +13,7 @@
 
 use embassy_executor::Spawner;
 use embassy_net::{
-    Config, Ipv6Address, Ipv6Cidr, Stack, StackResources, StaticConfigV6,
+    Ipv6Address, Stack, StackResources,
     udp::{PacketMetadata, UdpSocket},
 };
 use embassy_time::{Duration, with_timeout};
@@ -24,7 +24,7 @@ use esp32_platform::{
     console, identity,
     radio::{
         ble::{self, Activity},
-        wifi::{self, Role, Settings},
+        wifi::{self, Channel, Country, Role, Settings, Ssid},
     },
 };
 use static_cell::StaticCell;
@@ -44,8 +44,8 @@ const RECLAIMED_BYTES: usize = if cfg!(feature = "esp32s31") {
     32 * 1024
 };
 
-const SSID: &str = "esp32-platform-radio";
-const CHANNEL: u8 = 6;
+const SSID: Ssid<'static> = Ssid::try_new("esp32-platform-radio").expect("at most 32 bytes");
+const CHANNEL: Channel = Channel::try_new(6).expect("a 2.4 GHz channel");
 /// The lowest transmit ceiling: the boards are on one bench.
 const TX_POWER_QUARTER_DBM: i8 = 8;
 const ECHO_PORT: u16 = 7;
@@ -54,17 +54,6 @@ const ECHOES: u32 = 20;
 const ECHO_TIMEOUT: Duration = Duration::from_secs(1);
 /// Adverts the scan must hear.
 const ADVERTS: u32 = 5;
-
-/// Link-local, from the MAC (RFC 4291, appendix A).
-fn link_local(mac: [u8; 6]) -> Config {
-    let [a, b, c, d, e, f] = mac;
-    let address = Ipv6Address::from([0xfe, 0x80, 0, 0, 0, 0, 0, 0, a ^ 2, b, c, 0xff, 0xfe, d, e, f]);
-    Config::ipv6_static(StaticConfigV6 {
-        address: Ipv6Cidr::new(address, 64),
-        gateway: None,
-        dns_servers: heapless::Vec::new(),
-    })
-}
 
 /// A datagram's worth of socket buffers.
 struct Buffers {
@@ -140,11 +129,11 @@ async fn run_wifi(spawner: Spawner, wifi: esp_hal::peripherals::WIFI<'static>, r
         role,
         ssid: SSID,
         auth: AuthenticationMethodConfig::Open,
-        channel: CHANNEL,
-        country: *b"01",
+        country: Country::WORLD,
         max_tx_power: Some(TX_POWER_QUARTER_DBM),
     };
-    let stack = match wifi::start(spawner, wifi, &settings, SOCKETS.init(StackResources::new()), seed, link_local) {
+    let sockets = SOCKETS.init(StackResources::new());
+    let stack = match wifi::start(spawner, wifi, &settings, sockets, seed, wifi::link_local_only) {
         Ok(stack) => stack,
         Err(e) => return log::error!("wifi: {e:?}"),
     };
@@ -153,7 +142,7 @@ async fn run_wifi(spawner: Spawner, wifi: esp_hal::peripherals::WIFI<'static>, r
     log::info!("wifi: link up");
     match role {
         Role::Host { .. } => answer_echoes(stack).await,
-        Role::Join => ask_echoes(stack).await,
+        Role::Join { .. } => ask_echoes(stack).await,
     }
 }
 
@@ -264,9 +253,9 @@ async fn main(spawner: Spawner) -> ! {
         b'h' => {
             let mut bssid_seed = [0; 6];
             Rng::new().read(&mut bssid_seed);
-            run_wifi(spawner, p.WIFI, Role::Host { bssid_seed }).await;
+            run_wifi(spawner, p.WIFI, Role::Host { bssid_seed, channel: CHANNEL }).await;
         }
-        b'j' => run_wifi(spawner, p.WIFI, Role::Join).await,
+        b'j' => run_wifi(spawner, p.WIFI, Role::Join { channel: Some(CHANNEL) }).await,
         _ => run_ble(p.BT).await,
     }
     core::future::pending().await

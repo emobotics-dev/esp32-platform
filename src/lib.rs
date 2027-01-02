@@ -24,8 +24,8 @@
 //! - `rmt` (feature `rmt`): a 1-Wire bus with DS18B20 thermometers; an SK6812 LED strip.
 //! - [`must_spawn!`]: spawn a task or panic, naming it.
 
-// `build_mark` runs in a build script, on the host.
-#![cfg_attr(not(any(test, all(feature = "build-mark", not(target_os = "none")))), no_std)]
+// `build_mark` and `radio::wifi::key` run in a build script, on the host.
+#![cfg_attr(not(any(test, all(any(feature = "build-mark", feature = "wifi-key"), not(target_os = "none")))), no_std)]
 #![warn(clippy::all, clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 #![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
@@ -62,7 +62,7 @@ pub mod mem;
 pub mod monitor;
 #[cfg(any(test, all(feature = "ppa", feature = "esp32s31")))]
 pub mod ppa;
-#[cfg(any(test, feature = "wifi", feature = "ble"))]
+#[cfg(any(test, feature = "wifi", feature = "wifi-key", feature = "ble"))]
 pub mod radio;
 #[cfg(any(test, feature = "rmt"))]
 pub mod rmt;
